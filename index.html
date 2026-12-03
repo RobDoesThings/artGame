@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>PER MY LAST EMAIL — an office survival game</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #171615; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; touch-action: none; -webkit-tap-highlight-color: transparent; image-rendering: auto; }
+  #rotate { display: none; position: fixed; inset: auto 0 8px 0; text-align: center; color: #bbb;
+            font: 13px "Trebuchet MS", Arial, sans-serif; pointer-events: none; }
+  @media (orientation: portrait) and (max-width: 700px) { #rotate { display: block; } }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="rotate">turn your phone sideways. like a monitor. like work.</div>
+<script src="js/engine.js"></script>
+<script src="js/art.js"></script>
+<script src="js/content.js"></script>
+<script src="js/scenes.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
