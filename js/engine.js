@@ -118,13 +118,16 @@ const pointer = { x: -1, y: -1 };
 function inBox(b, x, y) { return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h; }
 function button(x, y, w, h, label, fn, o = {}) {
   const hov = !o.disabled && inBox({ x, y, w, h }, pointer.x, pointer.y);
+  const dark = !!o.dark;
   rect(x + 3, y + 4, w, h, 'rgba(0,0,0,0.2)', null);
-  rect(x, y, w, h, o.disabled ? '#d6d0c3' : (hov ? '#fff2a8' : (o.fill || '#fbf8f0')), INK, 2.5);
+  const fill = dark ? (o.disabled ? '#2a2724' : hov ? '#5a4a2a' : '#34302b') : (o.disabled ? '#d6d0c3' : (hov ? '#fff2a8' : (o.fill || '#fbf8f0')));
+  rect(x, y, w, h, fill, dark ? '#bdb29a' : INK, dark ? 1.8 : 2.5);
   const size = o.size || 15;
   const lines = wrap(label, w - 16, size, FONT_UI, o.bold ? 'bold' : '');
   const lh = size * 1.15;
   const ty = y + h / 2 - (lines.length - 1) * lh / 2 + size * 0.36;
-  lines.forEach((l, i) => txt(l, x + w / 2, ty + i * lh, size, o.disabled ? '#8a857a' : INK, 'center', FONT_UI, o.bold ? 'bold' : ''));
+  const col = dark ? (o.disabled ? '#6f685c' : '#f1e6c8') : (o.disabled ? '#8a857a' : INK);
+  lines.forEach((l, i) => txt(l, x + w / 2, ty + i * lh, size, col, 'center', FONT_UI, o.bold ? 'bold' : ''));
   btns.push({ x, y, w, h, fn, disabled: o.disabled, silent: o.silent });
 }
 function toLogical(e) {
@@ -141,6 +144,10 @@ cv.addEventListener('pointermove', e => {
   }
 });
 window.addEventListener('pointerup', () => { drag.down = false; });
+// audio unlock: try on every kind of gesture (mobile needs touchend/click)
+['pointerup', 'touchend', 'click', 'keydown'].forEach(ev => window.addEventListener(ev, () => {
+  if (typeof SND !== 'undefined' && !SND.running) SND.start();
+}, { passive: true }));
 cv.addEventListener('wheel', e => { e.preventDefault(); if (typeof onDrag === 'function') onDrag(-e.deltaY * 0.6); }, { passive: false });
 cv.addEventListener('pointerdown', e => {
   e.preventDefault();

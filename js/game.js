@@ -35,7 +35,9 @@ function newGame() {
     lastEvent: 0, inMeeting: null, elevFrom: 'lobby', reviewed: false,
     weekMins: 0, overtime: 0, lateMins: 0, lastWork: 0, lastBoss: 0, mini: null, wishlist: 0,
     pay: null, verdict: null, duckBest: 0,
+    rel: {}, met: {}, hrWarn: 0, rogue: 0, talk: null, ended: null,
   };
+  HEADS = {};
 }
 
 // --- helpers ------------------------------------------------------------------
@@ -274,6 +276,22 @@ function meetingOptions(o) {
     L.push({ label: 'go on mute and pee', fn: () => { G.s.pee = 0; say('you go on mute and pee. when you come back, they are still on the same slide.'); } });
   }
   const opts = pickN(L, 4);
+  const host = o.host;
+  const R = o.call ? [
+    { label: 'unmute and say "this could have been an email"', d: -15, eff: { stress: -10, vis: 3 }, hr: 0.15, line: 'you unmute. you say it. there is a silence so long that Hudl asks if everyone is still there. three people react with 💯. privately.' },
+    { label: 'leave the call without saying anything', d: -12, eff: { stress: -12, vis: -3 }, hr: 0.05, line: 'you just leave. the call carries on without you. it was always going to.', walkout: true },
+  ] : [
+    { label: 'say what everyone is thinking', d: -15, eff: { stress: -10, vis: 2 }, hr: 0.15, line: `you say "none of this means anything." ${host} blinks. Tyler starts a slow clap, then stops halfway when nobody joins.` },
+    { label: 'walk out of the meeting', d: -18, eff: { stress: -14, vis: -4 }, hr: 0.2, line: `you stand up and walk out. mid-sentence. ${host}'s sentence. the door is heavier than you expected, which ruins it a bit.`, walkout: true },
+    { label: 'eat a whole bag of crisps very loudly', d: -8, eff: { stress: -5, hunger: -12 }, hr: 0.05, line: `crunch. crunch. ${host} stops talking. you hold eye contact. crunch. it is the most powerful you have ever felt.` },
+  ];
+  const r = pick(R);
+  if (host && PEOPLE[host]) opts.push({ label: '⚡ ' + r.label, fn: () => {
+    G.rogue = (G.rogue || 0) + 1;
+    relChange(host, r.d, true); fx(r.eff); say(r.line); SND.sfx('slam');
+    if (r.walkout) o.walkout = true;
+    if (chance(r.hr)) hrComplaint(host, r.label);
+  } });
   if (!o.call && (G.s.pee > 70 || G.s.poop > 70)) {
     opts[3] = { label: 'excuse yourself to use the toilet', fn: () => {
       G.s.pee = 0; if (G.s.poop > 70) G.s.poop = 0;
@@ -284,13 +302,13 @@ function meetingOptions(o) {
 }
 
 function runMeeting(m, o) {
-  G.inMeeting = m; m.call = !!o.call;
+  G.inMeeting = m; m.call = !!o.call; o.host = m.host;
   selected = null;
   const rounds = m.dur >= 45 ? 3 : 2;
   const per = Math.floor(m.dur / (rounds + 1));
   let i = 0;
   const step = () => {
-    if (i >= rounds) return finish();
+    if (i >= rounds || o.walkout) return finish();
     i++;
     let line = pick(MEETING_LINES).replace(/{host}/g, m.host);
     if (o.from === 'toilets' && i === 1) line = 'you dial in from the stall. ' + line + ' someone flushes nearby. everyone pretends not to hear.';
@@ -310,7 +328,7 @@ function runMeeting(m, o) {
       () => `${m.host} sends notes afterwards. the notes are longer than the meeting.`,
       () => { if (chance(0.5)) G.stolen++; return 'Brad says "great meeting, everyone" as if he ran it. maybe he did. maybe he always does.'; },
     ];
-    say(pick(outs)());
+    if (!o.walkout) say(pick(outs)());
   };
   step();
 }
@@ -348,7 +366,7 @@ function timeEvents() {
 }
 
 const EVENTS = [
-  { w: 3, ok: () => G.tasks.length > 0, run: evBradTake },
+  { w: 3, ok: () => G.tasks.length > 0 && !G.flags.bradTruce, run: evBradTake },
   { w: 2, ok: () => !G.today.deb, run: evDeborahGroup },
   { w: 2, ok: () => !G.flags.intern && G.day >= 1, run: evIntern },
   { w: 4, ok: () => true, run: evCall },
@@ -365,14 +383,14 @@ function randomEvents() {
   if (queue.length) return;
   if (!isWorkHours()) return;
   if (!isLunch() && !G.inMeeting && G.time - G.lastWork > 75 && G.time - G.lastBoss > 60) {
-    if (G.jiggler && !isOfficeDay() && G.scene === 'home') { G.lastBoss = G.time; }
+    if ((G.jiggler && !isOfficeDay() && G.scene === 'home') || G.today.covered) { G.lastBoss = G.time; }
     else { bossCall(); return; }
   }
   if (isLunch() && !chance(0.2)) return;
   if (G.time - G.lastEvent < 25) return;
   if (!chance(1 / 30)) return;
   G.lastEvent = G.time;
-  const ok = EVENTS.filter(e => e.ok());
+  const ok = EVENTS.concat(REL_EVENTS).filter(e => e.ok());
   let r = rand() * ok.reduce((a, e) => a + e.w, 0);
   for (const e of ok) { r -= e.w; if (r <= 0) { e.run(); return; } }
 }
@@ -545,11 +563,42 @@ function computerActions(home) {
   if (!isWeekend()) acts.push({ label: 'check Hudl messages (10m)', fn: () => { markWork(); act(10, { stress: 2 }, pick(HUDL_MSGS)); } });
   const hostLabel = selected ? selected.label : 'computer';
   acts.push({ label: 'slack off ▸ (doomscroll, holidays, ducks)', fn: () => { selected = { label: hostLabel, actions: () => slackActions() }; } });
+  acts.push({ label: '⚡ go rogue ▸', fn: () => { selected = { label: hostLabel, actions: () => rogueActions() }; } });
   if (G.time >= 17 * 60 && G.time < 22 * 60 && !home && !isWeekend()) {
     acts.push({ label: 'stay late to be seen (60m, unpaid)', fn: () => { markWork(); act(60, { vis: 4, stress: 8, energy: -6 }, 'you stay late so people can see you staying late. nobody is here to see it. the cleaner sees it. the cleaner is not impressed. (unpaid.)'); } });
   }
   if (home && !isOfficeDay() && isWorkHours() && acts.length < 5) acts.push({ label: 'join a call from bed (10m)', fn: () => { markWork(); act(10, { stress: -2, energy: 2, vis: 1 }, 'you take a call lying down with your camera angled at the ceiling. you say "great point" twice. nobody can tell.'); } });
-  return acts.slice(0, 5);
+  return acts.slice(0, 8);
+}
+
+function rogueActions() {
+  const rogue = (d, eff, text, hr, who, label) => {
+    G.rogue = (G.rogue || 0) + 1;
+    for (const k in d) { if (k === '*') COWORKERS.forEach(c => relChange(c, d['*'], true)); else relChange(k, d[k], true); }
+    const { mins = 2, ...e } = eff; act(mins, e, text);
+    SND.sfx('slam');
+    if (hr && chance(hr)) hrComplaint(who, label);
+  };
+  const L = [
+    { label: 'reply-all to the whole company with how you really feel (10m)', fn: () => rogue({ '*': -8, Greg: -12 }, { mins: 10, stress: -25, vis: 6 },
+      'you hit reply-all. 4,000 people. you say everything. Brad replies "+1" by mistake. Marketing screenshots it. for one glorious hour, you are the most famous person at SYNERGEX.', 0.6, 'Greg', 'reply-all to the whole company') },
+    { label: 'rename all of Brad\'s files to "STOLEN_FROM_YOU" (5m)', fn: () => rogue({ Brad: -22, Tyler: 5, Kev: 3 }, { mins: 5, stress: -8 },
+      'every file Brad has ever "made" is now called STOLEN_FROM_YOU.xlsx. he presents one in the 3pm. he doesn\'t notice. everyone else does.', 0.25, 'Brad', 'rename Brad\'s files') },
+    { label: 'set your Hudl status to "quietly quitting"', fn: () => rogue({ Greg: -10, Tyler: 4 }, { mins: 1, stress: -8, vis: -3 },
+      'your status now says "quietly quitting 🌱". Greg sees it in 11 seconds. he sends "👀". you send "🌱". nobody blinks.', 0, 'Greg', '') },
+  ];
+  if (!isWeekend()) L.push({ label: 'decline every meeting today', fn: () => {
+    G.meetings.forEach(m => { if (!m.state) m.state = 'done'; });
+    rogue({ Deborah: -15, Greg: -8 }, { mins: 1, stress: -15, vis: -4 }, 'decline. decline. decline. your calendar is empty. it looks like a field. you could lie down in it.', 0.1, 'Deborah', 'decline every meeting');
+  } });
+  L.push({ label: 'write your resignation email', fn: () => {
+    selected = null;
+    ask('Draft — "Resignation"', 'Dear Greg,\n\nper my last email, I quit.\n\nKind regards,\n(you)\n\nthe cursor blinks over "send". it has never looked so good.', [
+      { label: 'send it', fn: () => { G.rogue = (G.rogue || 0) + 1; endWeek('quit'); } },
+      { label: 'save to drafts (like the other 14)', fn: () => { fx({ stress: -6 }); say('you save it to drafts. it joins the others. one day.'); } },
+    ]);
+  } });
+  return L;
 }
 
 function slackActions() {
@@ -559,36 +608,6 @@ function slackActions() {
     { label: 'play Ducks In A Row', fn: () => openMini('ducks', { where: G.scene }) },
     { label: 'watch a video about productivity (20m)', fn: () => act(20, { stress: -3, energy: -3 }, 'you watch a 20-minute video about not wasting time. it has a sponsor segment about a to-do app.') },
     { label: 'LinkedUp (15m)', fn: () => act(15, { stress: 3, energy: -2 }, 'LinkedUp: ' + pick(LINKEDUP_POSTS)) },
-  ];
-}
-
-function bradActions() {
-  return [
-    { label: 'ask what he\'s working on', fn: () => act(2, { stress: 2 }, 'he says "my personal brand, mostly." he is very honest about it. that\'s the scary part.') },
-    { label: 'compliment his LinkedUp post', fn: () => { G.bradHostile = false; act(2, { vis: 1, stress: 3 }, 'his post is about how he "built" the thing you built. you say "great post". he says "thanks, it\'s about you, kind of".'); } },
-    { label: 'confront him about credit', fn: () => G.stolen > 0
-      ? act(3, { vis: 2, stress: 9 }, 'you confront him. he says "we\'re all one team" and walks straight to Greg to say he\'s "a team player". it works.')
-      : act(2, { stress: 2 }, 'he hasn\'t stolen anything yet. he looks at you like a man browsing a menu.') },
-  ];
-}
-function tylerActions() {
-  const acts = [
-    { label: 'ask how he\'s doing', fn: () => act(2, { stress: 3 }, 'he says he finished all his tasks at 9:04 using OfficeBrain™. he is 22. he earns more than you. he calls you "boss" ironically.') },
-  ];
-  if (G.tasks.length) acts.push({ label: 'ask him to help with a task', fn: () => {
-    const t = G.tasks[0];
-    let msg = `Tyler types "${t.name}" into OfficeBrain™ and hits enter. it\'s done.` + completeTask(t, true);
-    if (chance(0.5)) { G.stolen++; msg += ' he puts it in his weekly update under "my wins".'; }
-    act(3, { stress: 2 }, msg);
-  } });
-  acts.push({ label: 'ask him what OfficeBrain™ actually is', fn: () => act(2, {}, 'he says "it\'s like, a vibe, but for work." you nod. it\'s the clearest explanation anyone has given.') });
-  return acts;
-}
-function gregActions() {
-  return [
-    { label: 'ask for feedback (5m)', fn: () => act(5, { vis: 1, stress: 3 }, 'he says "keep doing what you\'re doing, but more. and different." you write it down. it means nothing in ink too.') },
-    { label: 'ask for a raise', fn: () => act(3, { stress: 6 }, 'he says "let\'s circle back after the reorg." there is always a reorg. the reorg is a circle.') },
-    { label: 'pitch him an idea involving AI', fn: () => { const t = addTask(); act(4, { vis: 4, ai: 1, stress: 2 }, `his eyes light up. "love it. write it up." you now own "${t.name}". your idea was never mentioned again.`); } },
   ];
 }
 
@@ -753,19 +772,25 @@ function payslip() {
 
 function outcome() {
   const ai = aiPct();
+  if (G.ended === 'fired') return ['FIRED', `HR walked you out at ${fmtTime(G.time)} on a ${DAYS[G.day].toLowerCase()}. ${G.rogue} act${G.rogue === 1 ? '' : 's'} of rebellion, ${enemies().length} enem${enemies().length === 1 ? 'y' : 'ies'} made, ${G.hrWarn} HR warnings. security carried your plant. you've never felt lighter. by 3pm your job is on LinkedUp: "fast-paced, AI-first, like a family".`];
+  if (G.ended === 'quit') return ['YOU QUIT', `you hit send at ${fmtTime(G.time)}. Greg replies "noooo!! 😢 can you finish the Q3 deck first?" you do not finish the Q3 deck. ${friends().length ? 'a few people take you for a drink. ' : ''}OfficeBrain™ takes over your tasks. it puts "${'per my last email'}" in your farewell card.`];
   if (G.lotto) return ['RESIGNED (LOTTO)', 'you quit from the dairy. the dairy guy shakes your hand. it\'s the first meaningful handshake of your career. OfficeBrain™ takes over your tasks. nobody notices for six weeks.'];
   if (G.accidents >= 3) return ['HR WOULD LIKE A CHAT', 'it\'s about "the carpet". it\'s about several carpets. you are moved to a "remote-first" role, which means you are never invited back. honestly? it\'s fine.'];
+  const mood = officeMood();
+  if (mood < 25) return ['"NOT A CULTURE FIT"', `nobody will sit with you at lunch. Deborah has made a working group about you. you weren't invited. your review is just a screenshot of the kitchen sign with your name on it. you're on a PIP. it's printed on red paper.`];
   if (G.vis >= 35 && ai >= 50) return ['PROMOTED: HEAD OF AI TRANSFORMATION', 'you now have 14 direct reports and none of them know what they do. neither do you. you have a standing desk. you sit at it.'];
   if (G.stolen >= 6) return ['BRAD GOT PROMOTED', 'Brad has been promoted to Director of Impact. his LinkedUp post thanks "the team". you are the team. you also now report to Brad.'];
   if (G.done >= 14 && G.vis < 20) return ['ROLE MADE REDUNDANT', 'you did all your work. that was the problem. your tasks have been absorbed by OfficeBrain™, which does them worse. nobody has noticed. you will be paid until the end of the month.'];
   if (ai < 30) return ['"NEEDS TO LEAN INTO AI MORE"', 'Greg says your work is "solid, but very human". you are put on a Performance Improvement Plan. the plan was written by OfficeBrain™. it has emojis.'];
   if (G.breakdowns >= 2) return ['"HAS SHOWN GREAT RESILIENCE"', 'Greg praises your "resilience". you are given a free mindfulness app and an extra 4 meetings a week to "check in on your wellbeing".'];
+  if (mood >= 68) return ['"A JOY TO WORK WITH"', `everyone likes you. Marguerite saves you biscuits. Kev keeps your status green. Tyler does your tasks for free. none of it is in your review, which says "meets expectations". being liked is not a KPI. yet.`];
+  if (G.flags.raise) return ['MEETS EXPECTATIONS (+2%)', 'Greg likes you, so you got 2%. inflation is 4%. you are, mathematically, being paid slightly less to keep doing this. but he says your name right now.'];
   return ['MEETS EXPECTATIONS', 'raise: 1.5%. inflation: 4%. you are, mathematically, being paid less to keep doing this. see you monday. the alarm is already set.'];
 }
 
 // --- input --------------------------------------------------------------------------------------
 function onWorldClick(x, y) {
-  if (!G || G.mode !== 'play' || queue.length) return;
+  if (!G || G.mode !== 'play' || queue.length || G.talk) return;
   if (G.mini) { miniClick(x, y); return; }
   if (y < 70 || y > 480) return;
   const hs = SCENES[G.scene].hotspots();
@@ -775,6 +800,7 @@ function onWorldClick(x, y) {
       selected = null;
       walkTo(h.walkX, () => {
         if (h.exit) { advanceTime(1); goScene(h.exit); }
+        else if (h.talk) { player.dir = Math.sign(h.x + h.w / 2 - player.x) || 1; startTalk(h.talk, h.head); }
         else if (h.go) h.go();
         else selected = h;
       });
@@ -796,6 +822,11 @@ function update(now) {
   if (now - lastBoil > 190) { BOIL++; lastBoil = now; FLICKER = chance(0.03); }
   if (!G || G.mode !== 'play' || queue.length) return;
   if (G.mini) { updateMini(dt); return; }
+  if (G.talk) {
+    if (G.talk.closing && now - G.talk.closing > 330) G.talk = null;
+    else if (G.talk.scene !== G.scene || G.inMeeting) G.talk = null;
+    return;
+  }
   const dx = player.tx - player.x;
   if (Math.abs(dx) > 2) {
     const step = Math.sign(dx) * Math.min(Math.abs(dx), 320 * dt * (G.s.energy < 20 ? 0.6 : 1));
@@ -817,14 +848,14 @@ function playerFace() {
   return 'blank';
 }
 
-function drawWorld() {
+function drawWorld(zoomed) {
   const sc = SCENES[G.scene];
   ctx.save();
   ctx.beginPath(); ctx.rect(0, 70, W, 410); ctx.clip();
   sc.draw();
   sc.npcs();
   // hotspot labels
-  const hs = sc.hotspots();
+  const hs = zoomed ? [] : sc.hotspots();
   for (const h of hs) {
     const cx = h.x + h.w / 2;
     const isSel = selected && selected.label === h.label;
@@ -837,13 +868,14 @@ function drawWorld() {
   }
   // player
   const bob = player.walk ? Math.abs(Math.sin(player.walk)) * -2 : Math.sin(performance.now() / 900) * 1;
-  person(player.x, FEET + 6, Object.assign({}, CAST.you, { walk: player.walk, dir: player.dir, face: playerFace(), wet: G.wet, bob, seed: 1, holding: G.s.energy < 35 ? 'coffee' : null }));
+  if (!zoomed) person(player.x, FEET + 6, Object.assign({}, CAST.you, { walk: player.walk, dir: player.dir, face: playerFace(), wet: G.wet, bob, seed: 1, holding: G.s.energy < 35 ? 'coffee' : null }));
   // light/time tint
   const t = G.time;
   if (t >= 18 * 60 || t < 7 * 60) { ctx.fillStyle = t >= 20 * 60 ? 'rgba(20,30,70,0.28)' : 'rgba(200,110,60,0.13)'; ctx.fillRect(0, 70, W, 410); }
   if (G.s.stress > 85) { ctx.fillStyle = `rgba(160,20,20,${0.08 + Math.sin(performance.now() / 200) * 0.04})`; ctx.fillRect(0, 70, W, 410); }
   if (G.s.energy < 15) { ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(0, 70, W, 410); }
   // scene name tag
+  if (zoomed) { ctx.restore(); return; }
   setFont(14, FONT_UI, 'bold');
   rect(10, 80, ctx.measureText(sc.name.toUpperCase()).width + 26, 26, INK, null);
   txt(sc.name.toUpperCase(), 22, 98, 14, '#f4f1ea', 'left', FONT_UI, 'bold');
@@ -877,10 +909,11 @@ function drawPanel() {
   line(-5, 481, W + 5, 481, INK, 3);
   if (selected && !player.onArrive) {
     const acts = selected.actions().concat([{ label: 'never mind', fn: () => { selected = null; } }]);
-    const cols = 3, bw = 302, bh = 46;
-    acts.slice(0, 6).forEach((a, i) => {
+    const cols = 3, bw = 302, n = Math.min(acts.length, 9), rows = Math.ceil(n / cols);
+    const bh = rows <= 2 ? 46 : 31, gap = rows <= 2 ? 10 : 5;
+    acts.slice(0, 9).forEach((a, i) => {
       const c = i % cols, r = Math.floor(i / cols);
-      button(12 + c * (bw + 14), 492 + r * (bh + 10), bw, bh, a.label, () => { a.fn(); if (a.label === 'never mind') selected = null; }, { disabled: a.disabled, size: 14 });
+      button(12 + c * (bw + 14), 490 + r * (bh + gap), bw, bh, a.label, () => { a.fn(); if (a.label === 'never mind') selected = null; }, { disabled: a.disabled, size: rows <= 2 ? 14 : 12 });
     });
     return;
   }
@@ -903,7 +936,7 @@ function drawPanel() {
   else hint = 'work hours 9–5, lunch 12–1. be seen working or Greg will call. keep your body alive.';
   txt(fit(hint, 650, 14), 16, 562, 14, '#5a554c', 'left', FONT_HAND);
   txt('payday: friday 5pm · $31.50/h logged · lateness is docked', 16, 585, 12, '#8a857a', 'left', FONT_HAND);
-  button(682, 494, 78, 92, SND.on ? 'sound: on' : 'sound: off', () => SND.toggle(), { size: 13 });
+  button(682, 494, 78, 92, !SND.on ? 'sound: off' : SND.running ? 'sound: on' : 'tap for sound', () => SND.toggle(), { size: 13 });
   button(770, 494, 176, 44, 'check phone', openPhone, { size: 15, bold: true });
   button(770, 543, 176, 43, 'doomscroll', () => openMini('scroll'), { size: 15, bold: true });
 }
@@ -911,7 +944,7 @@ function drawPanel() {
 function openPhone() {
   const ms = G.meetings.slice().sort((a, b) => a.t - b.t).map(m => `${fmtTime(m.t)}  ${m.title} — ${isOfficeDay() ? ROOMNAME[m.room] : 'call'}${m.state === 'done' ? '  ✓' : m.state === 'missed' ? '  ✗ missed' : ''}`);
   const ts = G.tasks.map(t => `• ${t.name}${t.progress ? ' (half done)' : ''}`);
-  ask('Phone', `TODAY (${DAYS[G.day]}, ${isWeekend() ? 'weekend' : isOfficeDay() ? 'office' : 'work from home'}) · work hours 9–5 · lunch 12–1\nhours logged this week: ${(G.weekMins / 60).toFixed(1)} / 35 · late: ${G.lateMins} min\n${ms.join('\n') || '(no meetings. it\'s the weekend.)'}\n\nTASKS\n${ts.join('\n') || '• none. suspicious.'}\n\nbattery: 14%. it is always 14%.`, [
+  ask('Phone', `TODAY (${DAYS[G.day]}, ${isWeekend() ? 'weekend' : isOfficeDay() ? 'office' : 'work from home'}) · work hours 9–5 · lunch 12–1\nhours logged this week: ${(G.weekMins / 60).toFixed(1)} / 35 · late: ${G.lateMins} min\n${ms.join('\n') || '(no meetings. it\'s the weekend.)'}\n\nTASKS\n${ts.join('\n') || '• none. suspicious.'}\n\nPEOPLE${G.hrWarn ? ` (HR warnings: ${G.hrWarn}/3)` : ''}\n${Object.keys(G.met || {}).map(k => `${personName(k).split(' (')[0]} ${relWord(rel(k))}`).join(' · ') || 'you haven\'t really talked to anyone. classic.'}\n\nbattery: 14%. it is always 14%.`, [
     { label: 'put phone away', fn: () => { } },
   ]);
 }
@@ -924,7 +957,7 @@ function drawCaption() {
   ctx.save();
   ctx.globalAlpha = age > life - 0.6 ? (life - age) / 0.6 : 1;
   const lines = wrap(caption.text, 820, 19, FONT_UI, 'bold');
-  const base = 470 - (lines.length - 1) * 24;
+  const base = (G && G.talk ? 375 : 470) - (lines.length - 1) * 24;
   lines.forEach((l, i) => otxt(l, W / 2, base + i * 24, 19));
   ctx.restore();
 }
@@ -1007,16 +1040,17 @@ function drawDayCard() {
 function drawEnd() {
   rect(-5, -5, W + 10, H + 10, '#d9d3c2', null);
   const [title, body] = G.lotto ? outcome() : (G.verdict || outcome());
-  txt(G.lotto ? 'YOU WON THE LOTTO' : 'END OF THE WEEK · PERFORMANCE REVIEW', 40, 60, 16, '#5a554c', 'left', FONT_UI, 'bold');
+  txt(G.lotto ? 'YOU WON THE LOTTO' : G.ended === 'fired' ? 'TERMINATED · EFFECTIVE IMMEDIATELY' : G.ended === 'quit' ? 'RESIGNATION · EFFECTIVE IMMEDIATELY' : 'END OF THE WEEK · PERFORMANCE REVIEW', 40, 60, 16, '#5a554c', 'left', FONT_UI, 'bold');
   wrap(title, 600, 34, FONT_UI, 'bold').forEach((l, i) => otxt(l, 40, 105 + i * 40, 34, '#f4f1ea', INK, 'left'));
-  const weekend = G.lotto ? '' : G.flags.beach ? ' you went to the beach on the weekend. for a few hours, you were a person. then it was sunday night.' : ' you spent the weekend thinking about work. then it was sunday night.';
-  wrap(body + weekend + (G.lotto ? '' : ' the alarm is set for monday.'), 560, 16).forEach((l, i) => txt(l, 40, 182 + i * 22, 16, INK));
+  const weekend = G.lotto || G.ended ? '' : G.flags.beach ? ' you went to the beach on the weekend. for a few hours, you were a person. then it was sunday night.' : ' you spent the weekend thinking about work. then it was sunday night.';
+  wrap(body + weekend + (G.lotto || G.ended ? '' : ' the alarm is set for monday.'), 560, 16).forEach((l, i) => txt(l, 40, 182 + i * 22, 16, INK));
   const stats = [
     G.pay ? `pay: $${G.pay.net.toFixed(2)} net for ${G.pay.hrs.toFixed(1)}h logged (+${G.pay.overtime.toFixed(1)}h unpaid overtime)` : `hours logged: ${(G.weekMins / 60).toFixed(1)}h (payroll never ran)`,
     `tasks done: ${G.done} (most of them took 4 minutes)`,
     `visibility: ${G.vis}`,
     `AI usage: ${aiPct()}%  ·  AI incidents: ${G.aiMess}`,
     `credit stolen from you: ${G.stolen}`,
+    `people: ${friends().length} friends, ${enemies().length} enemies · acts of rebellion: ${G.rogue} · HR warnings: ${G.hrWarn}`,
     `accidents: ${G.accidents}  ·  breakdowns: ${G.breakdowns}`,
     `money left: $${G.money.toFixed(2)}`,
   ];
@@ -1035,9 +1069,9 @@ function render() {
   else if (G.mode === 'daycard') drawDayCard();
   else if (G.mode === 'end') drawEnd();
   else {
-    drawWorld();
+    if (G.talk) { drawPanel(); drawTalk(); } else drawWorld();
     drawHUD();
-    if (G.mini) drawMini(); else drawPanel();
+    if (G.talk) { } else if (G.mini) drawMini(); else drawPanel();
     drawCaption();
     drawFloaters();
     if (queue.length) drawModal(queue[0]);

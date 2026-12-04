@@ -28,7 +28,7 @@ const SND = (() => {
     dairy:     { hum: 0.45, chatter: 0.2 },
     beach:     { waves: 1, gulls: 1, chatter: 0.12 },
   };
-  const BED_GAIN = { hum: 0.06, fan: 0.22, chatter: 0.5, keys: 0.35, bus: 0.35, waves: 0.4, muzak: 0.08 };
+  const BED_GAIN = { hum: 0.1, fan: 0.36, chatter: 0.8, keys: 0.55, bus: 0.55, waves: 0.65, muzak: 0.13 };
 
   function bedGain(name) {
     const g = new Tone.Gain(0).connect(A.master);
@@ -37,7 +37,7 @@ const SND = (() => {
   }
 
   function build() {
-    A.master = new Tone.Gain(A.on ? 0.8 : 0).toDestination();
+    A.master = new Tone.Gain(A.on ? 1 : 0).toDestination();
 
     // --- fluorescent / fridge hum
     { const g = bedGain('hum');
@@ -208,6 +208,24 @@ const SND = (() => {
       disposeLater([o, bp, g], 700);
     },
     fart,
+    // a few syllables of muffled, mumbly "voice" at a person's pitch (Sims-ish, but sadder)
+    mumble: (pitch = 160) => {
+      const now = Tone.now(), g = out(0), n = 3 + Math.floor(Math.random() * 4);
+      const bp = new Tone.Filter({ type: 'bandpass', frequency: 900, Q: 2.5 }).connect(g);
+      const o = new Tone.Oscillator(pitch, 'sawtooth').connect(bp).start(now);
+      for (let i = 0; i < n; i++) {
+        const t = now + i * 0.11;
+        o.frequency.setValueAtTime(pitch * R(0.85, 1.25), t);
+        bp.frequency.setValueAtTime(R(600, 1500), t);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.35, t + 0.02);
+        g.gain.linearRampToValueAtTime(0.0001, t + 0.09);
+      }
+      o.stop(now + n * 0.11 + 0.1);
+      disposeLater([o, bp, g], n * 110 + 600);
+    },
+    zoom: () => noiseBurst(0.35, 500, 'bandpass', 0.22, 2400),
+    slam: () => { noiseBurst(0.3, 900, 'lowpass', 0.8, 120); blip(70, 0.25, 'sine', 0.5); },
   };
 
   function applyMix(fade = 1.5) {
@@ -221,16 +239,30 @@ const SND = (() => {
 
   return {
     get on() { return A.on; },
-    async start() {
-      if (!hasTone || A.started) return;
-      try { await Tone.start(); build(); A.started = true; applyMix(2); } catch (e) { console.warn('audio unavailable', e); }
+    get running() { return hasTone && A.started && Tone.getContext().state === 'running'; },
+    // Called on every user gesture until audio is actually running. Mobile browsers
+    // only unlock audio on touchend/click (not touchstart/pointerdown), and iOS
+    // mutes Web Audio on the silent switch unless an <audio> element is playing.
+    start() {
+      if (!hasTone) return;
+      try {
+        if (navigator.audioSession) navigator.audioSession.type = 'playback';
+        if (!A.silent) {
+          A.silent = new window.Audio('data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQQAAACAgICA');
+          A.silent.loop = true; A.silent.setAttribute('playsinline', '');
+        }
+        if (A.silent.paused) A.silent.play().catch(() => { });
+        const ctx = Tone.getContext();
+        if (ctx.state !== 'running') { Tone.start().catch(() => { }); ctx.rawContext.resume && ctx.rawContext.resume().catch(() => { }); }
+        if (!A.started) { build(); A.started = true; applyMix(2); }
+      } catch (e) { console.warn('audio unavailable', e); }
     },
     setScene(s) { A.scene = s; if (A.started) applyMix(); },
     toggle() {
       A.on = !A.on;
       localStorage.setItem('pmle_sound', A.on ? 'on' : 'off');
-      if (A.started) A.master.gain.rampTo(A.on ? 0.8 : 0, 0.3);
+      if (A.started) A.master.gain.rampTo(A.on ? 1 : 0, 0.3);
     },
-    sfx(name) { if (A.started && A.on && SFX[name]) try { SFX[name](); } catch (e) { } },
+    sfx(name, arg) { if (A.started && A.on && SFX[name]) try { SFX[name](arg); } catch (e) { } },
   };
 })();

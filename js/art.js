@@ -14,11 +14,14 @@ const CAST = {
   DairyGuy:  { name: 'the dairy guy', shirt: '#e9e3d3', apron: '#a8473b', pants: '#3a3632', skin: '#b98563', hair: '#1f1b18', style: 0 },
   EggMan:    { name: 'a man with eggs', shirt: '#7d6b55', pants: '#4a4237', skin: '#e7c3a4', hair: '#4a5a6a', style: 6, h: 1.03 },
   HR:        { name: 'HR', shirt: '#b7c4cf', pants: '#4b5563', skin: '#dcb593', hair: '#a0522d', style: 4, lanyard: true },
-  Marketing1:{ name: 'Marketing', shirt: '#d97b8a', pants: '#3e3a48', skin: '#f2d2bd', hair: '#e2c26c', style: 2 },
-  Marketing2:{ name: 'Marketing', shirt: '#7fa7c9', pants: '#43434b', skin: '#8d5f45', hair: '#1c1a19', style: 5 },
+  Marketing1:{ name: 'Chloe (Marketing)', shirt: '#d97b8a', pants: '#3e3a48', skin: '#f2d2bd', hair: '#e2c26c', style: 2 },
+  Marketing2:{ name: 'Marcus (Marketing)', shirt: '#7fa7c9', pants: '#43434b', skin: '#8d5f45', hair: '#1c1a19', style: 5 },
   Stranger:  { name: 'someone from Finance', shirt: '#c9c3a9', tie: '#4a5d7a', pants: '#3f3f45', skin: '#e3c0a0', hair: '#5d4c3d', style: 3 },
   Cafe:      { name: 'cafeteria lady', shirt: '#f2efe6', apron: '#5f8a76', pants: '#3a3632', skin: '#e4b896', hair: '#b8b4ad', style: 4 },
+  Sunbather: { name: 'a sunbather', shirt: '#e39b3c', pants: '#e39b3c', skin: '#f2d2bd', hair: '#e2c26c', style: 2, face: 'tired' },
+  Stall:     { name: 'someone in the stall' },
 };
+for (const k in CAST) CAST[k].key = k;
 
 function person(x, y, o) {
   o = Object.assign({ shirt: '#999', pants: '#444', skin: '#e6cfb2', hair: '#333', style: 0, face: 'blank', h: 1, dir: 1, walk: 0, bob: 0 }, o);
@@ -27,6 +30,11 @@ function person(x, y, o) {
   ctx.save();
   ctx.translate(x, y + o.bob);
   ctx.scale(k, k);
+  // remember where this person's head is (for the talk camera). not while zoomed in.
+  if (o.key && !o.noHead && typeof TALK_ZOOM !== 'undefined' && !TALK_ZOOM) {
+    const m = ctx.getTransform(), b = SCALE * DPR;
+    HEADS[o.key] = { x: (m.c * -152 + m.e) / b, y: (m.d * -152 + m.f) / b, s: Math.hypot(m.c, m.d) / b };
+  }
   const sw = Math.sin(o.walk) * 9;
   // legs + shoes
   poly([[-15, -68], [-2, -68], [-4 + sw * 0.5, -4], [-17 + sw, -4]], o.pants, INK, 2.5);
@@ -83,22 +91,37 @@ function hair(o) {
 
 function face(o, d) {
   const ox = d * 2.5;
-  const f = o.face;
-  if (f === 'wide') {
+  let f = o.face;
+  const now = performance.now();
+  const talking = typeof G !== 'undefined' && G && G.talk && o.key && G.talk.who === o.key;
+  if (talking && G.talk.mood) f = G.talk.mood;
+  const blink = f !== 'dead' && ((now / 1000 + JS * 0.37) % 4.1) < 0.14;
+  if (blink) {
+    line(-9 + ox, -153, -3 + ox, -153, INK, 2); line(3 + ox, -153, 9 + ox, -153, INK, 2);
+  } else if (f === 'wide') {
     ell(-6 + ox, -153, 4, 4, '#fff', INK, 1.5); ell(6 + ox, -153, 4, 4, '#fff', INK, 1.5);
     ell(-6 + ox, -153, 1.4, 1.4, INK, null); ell(6 + ox, -153, 1.4, 1.4, INK, null);
   } else if (f === 'tired' || f === 'smug') {
     line(-9 + ox, -152, -3 + ox, -152, INK, 2); line(3 + ox, -152, 9 + ox, -152, INK, 2);
+  } else if (f === 'happy') {
+    pline([[-9 + ox, -152], [-6 + ox, -155], [-3 + ox, -152]], INK, 1.8);
+    pline([[3 + ox, -152], [6 + ox, -155], [9 + ox, -152]], INK, 1.8);
   } else if (f === 'dead') {
     line(-9 + ox, -156, -3 + ox, -150, INK, 1.8); line(-9 + ox, -150, -3 + ox, -156, INK, 1.8);
     line(3 + ox, -156, 9 + ox, -150, INK, 1.8); line(3 + ox, -150, 9 + ox, -156, INK, 1.8);
   } else {
     ell(-6 + ox, -153, 1.8, 2, INK, null); ell(6 + ox, -153, 1.8, 2, INK, null);
   }
+  if (f === 'angry') { line(-10 + ox, -160, -3 + ox, -157, INK, 2.2); line(3 + ox, -157, 10 + ox, -160, INK, 2.2); }
   // eye bags: everyone has them
   pline([[-9 + ox, -148.5], [-6 + ox, -147], [-3 + ox, -148.5]], 'rgba(120,80,70,0.6)', 1.3);
   pline([[3 + ox, -148.5], [6 + ox, -147], [9 + ox, -148.5]], 'rgba(120,80,70,0.6)', 1.3);
-  if (f === 'smug') pline([[-5 + ox, -140], [0 + ox, -139], [6 + ox, -142]], INK, 1.8);
+  if (f === 'happy') ctx.save(), ctx.globalAlpha = 0.35, ell(-10 + ox, -145, 3, 2, '#d9674e', null), ell(10 + ox, -145, 3, 2, '#d9674e', null), ctx.restore();
+  // mouth: flaps while they're talking to you
+  if (talking && now < G.talk.speakUntil && Math.floor(now / 105) % 2) ell(ox, -140, 3.6, f === 'angry' ? 2 : 3.2, '#5a2f2f', INK, 1.3);
+  else if (f === 'smug') pline([[-5 + ox, -140], [0 + ox, -139], [6 + ox, -142]], INK, 1.8);
+  else if (f === 'happy') pline([[-6 + ox, -142], [0 + ox, -138], [6 + ox, -142]], INK, 1.8);
+  else if (f === 'angry') pline([[-5 + ox, -138], [0 + ox, -141], [5 + ox, -138]], INK, 1.8);
   else if (f === 'tired' || f === 'sad') pline([[-5 + ox, -139], [0 + ox, -140.5], [5 + ox, -139]], INK, 1.8);
   else if (f === 'wide') ell(ox, -139, 3, 2.5, '#5a2f2f', INK, 1.3);
   else line(-4 + ox, -140, 4 + ox, -140, INK, 1.8);
@@ -111,7 +134,7 @@ function portrait(key, x, y, w, h) {
   ctx.save();
   rect(x, y, w, h, '#cfd6d0', INK, 2.5);
   ctx.beginPath(); ctx.rect(x + 2, y + 2, w - 4, h - 4); ctx.clip();
-  person(x + w / 2, y + h + 150, Object.assign({}, c, { h: 1.45, seed: 7 }));
+  person(x + w / 2, y + h + 150, Object.assign({}, c, { h: 1.45, seed: 7, noHead: true }));
   ctx.restore();
   txt(c.name, x + w / 2, y + h + 16, 12, INK, 'center', FONT_HAND);
 }

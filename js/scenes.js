@@ -17,6 +17,9 @@ function npcHere(who) {
     case 'Marguerite': return t >= 8 * 60 && t < 18 * 60;
     case 'Marketing': return office && t >= 11 * 60 + 30 && t < 14 * 60 + 30;
     case 'Cafe': return t >= 8 * 60 && t < 15 * 60;
+    case 'Kev': return office && t >= 8 * 60 + 30 && t < 17 * 60;
+    case 'Deborah': return office && t >= 9 * 60 + 45 && t < 16 * 60 + 30 && !G.inMeeting;
+    case 'HR': return office && t >= 13 * 60 && t < 16 * 60 && !currentMeetingIn('big');
   }
   return true;
 }
@@ -142,6 +145,7 @@ const SCENES = {
         ] },
       ];
       if (G.today.egg) hs.push({ label: 'man eating eggs', x: 410, y: 280, w: 70, h: 180, walkX: 520, actions: () => [
+        { label: 'talk to him', fn: () => startTalk('EggMan') },
         { label: 'ask him to stop', fn: () => { G.today.egg = false; act(1, { stress: 3 }, 'he stops. he moves to the back. you can still hear the eggs.'); } },
         { label: 'accept an egg', fn: () => act(2, { hunger: -12, poop: 6, stress: 2 }, 'he hands you an egg without a word. it\'s warm. you eat it. you\'re part of this now.') },
       ] });
@@ -174,29 +178,32 @@ const SCENES = {
       rect(660, 168, 130, 224, '#a7a59c', INK, 3); line(725, 172, 725, 392, INK, 2.5);
       rect(700, 138, 50, 20, '#2b2b2b', INK, 2); txt('▲ G', 725, 153, 12, '#e3b23c', 'center', FONT_UI, 'bold');
     },
-    npcs() { },
+    npcs() {
+      if (npcHere('Kev')) person(556, FEET - 14, Object.assign({}, CAST.Kev, { dir: -1, bob: Math.sin(performance.now() / 650) }));
+    },
     hotspots() {
-      return [
+      const hs = [
         { label: 'street', x: 20, y: 170, w: 110, h: 222, walkX: 80, actions: () => [
           { label: 'walk to the Corner Dairy (3m)', fn: () => { advanceTime(3); goScene('dairy'); } },
           { label: 'catch the bus', fn: () => catchBus('lobby') },
         ] },
-        { label: 'Marguerite (reception)', x: 300, y: 250, w: 220, h: 180, walkX: 420, actions: () => npcHere('Marguerite') ? [
-          { label: 'say good morning', fn: () => act(1, {}, 'she doesn\'t look up. she has never looked up. you\'re not sure she has a face.') },
-          { label: 'ask for the wifi password', fn: () => act(1, { stress: 1 }, 'she points at a sign. the sign says "ask reception".') },
-          { label: 'tell her your badge never works', fn: () => act(2, {}, 'she says "have you tried tapping it". you have tried tapping it. it is a lifestyle now.') },
-        ] : [{ label: 'look at the empty desk', fn: () => act(1, {}, 'reception is closed. a sign says "back in 5". it has said that since 2022.') }] },
+        npcHere('Marguerite')
+          ? { label: 'Marguerite (reception)', x: 300, y: 250, w: 220, h: 180, walkX: 420, talk: 'Marguerite' }
+          : { label: 'reception', x: 300, y: 250, w: 220, h: 180, walkX: 420, actions: () => [{ label: 'look at the empty desk', fn: () => act(1, {}, 'reception is closed. a sign says "back in 5". it has said that since 2022.') }] },
         { label: 'the art', x: 820, y: 180, w: 110, h: 110, walkX: 860, actions: () => [
           { label: 'look at the art', fn: () => act(2, { stress: -1 }, 'it\'s a blue square. it is called "Disruption". it cost more than your salary. it is doing better than you.') },
         ] },
         { label: 'elevator', x: 660, y: 168, w: 130, h: 224, walkX: 725, go: () => {
           if (!G.today.badge) {
             G.today.badge = true;
-            if (chance(0.4)) { advanceTime(4); say(`your badge doesn't work. it never works on ${DAYS[G.day].toLowerCase()}s. you tailgate someone from Legal. (+4 min)`); }
+            const odds = G.flags.badgeFixed ? 0 : rel('Marguerite') < 20 || rel('Kev') < 20 ? 1 : 0.4;
+            if (chance(odds)) { advanceTime(4); say(`your badge doesn't work. it never works on ${DAYS[G.day].toLowerCase()}s. you tailgate someone from Legal. (+4 min)`); }
           }
           goScene('elevator');
         } },
       ];
+      if (npcHere('Kev')) hs.push({ label: 'Kev (IT)', x: 532, y: 280, w: 48, h: 165, walkX: 515, talk: 'Kev' });
+      return hs;
     },
   },
 
@@ -229,7 +236,7 @@ const SCENES = {
         { label: 'mirror', x: 140, y: 110, w: 300, h: 200, walkX: 290, actions: () => [
           { label: 'look at yourself', fn: () => act(1, { stress: 1 }, pick(MIRROR_LINES)) },
         ] },
-      ];
+      ].concat(G.today.elevNpc ? [{ label: 'someone from Finance', x: 795, y: 270, w: 50, h: 185, walkX: 750, talk: 'Stranger' }] : []);
     },
   },
 
@@ -283,9 +290,9 @@ const SCENES = {
         { label: 'Focus Pod', x: 650, y: 180, w: 70, h: 212, walkX: 685, exit: 'small' },
         { label: 'Toilets', x: 740, y: 180, w: 62, h: 212, walkX: 771, exit: 'toilets' },
       ];
-      if (npcHere('Brad')) hs.push({ label: 'Brad', x: 405, y: 270, w: 50, h: 180, walkX: 400, actions: bradActions });
-      if (npcHere('Tyler')) hs.push({ label: 'Tyler (intern)', x: 476, y: 285, w: 48, h: 165, walkX: 510, actions: tylerActions });
-      if (npcHere('Greg')) hs.push({ label: 'Greg (VP)', x: 852, y: 260, w: 60, h: 190, walkX: 840, actions: gregActions });
+      if (npcHere('Brad')) hs.push({ label: 'Brad', x: 405, y: 270, w: 50, h: 180, walkX: 380, talk: 'Brad' });
+      if (npcHere('Tyler')) hs.push({ label: 'Tyler (intern)', x: 476, y: 285, w: 48, h: 165, walkX: 530, talk: 'Tyler' });
+      if (npcHere('Greg')) hs.push({ label: 'Greg (VP)', x: 852, y: 260, w: 60, h: 190, walkX: 830, talk: 'Greg' });
       return hs;
     },
   },
@@ -314,7 +321,7 @@ const SCENES = {
       }
       door(860, 80, '#8a6f55', 'exit', { y: 180 });
     },
-    npcs() { },
+    npcs() { if (npcHere('HR')) person(760, FEET + 2, Object.assign({}, CAST.HR, { dir: -1, bob: Math.sin(performance.now() / 750) })); },
     hotspots() {
       return [
         { label: 'whiteboard', x: 40, y: 130, w: 200, h: 140, walkX: 140, actions: () => [
@@ -329,7 +336,7 @@ const SCENES = {
           { label: 'read the screen', fn: () => act(1, {}, 'someone has left the AI strategy on screen. slide 2 is just the word "MORE". slide 3 is a picture of a rocket.') },
         ] },
         { label: 'exit', x: 860, y: 180, w: 80, h: 212, walkX: 900, exit: 'desk' },
-      ];
+      ].concat(npcHere('HR') ? [{ label: 'HR (office hours)', x: 735, y: 270, w: 50, h: 185, walkX: 715, talk: 'HR' }] : []);
     },
   },
 
@@ -348,7 +355,7 @@ const SCENES = {
       rect(800, 240, 40, 30, '#2b2b2b', INK, 2); rect(805, 245, 30, 20, '#c8553d', null);
       door(860, 80, '#8a6f55', 'exit', { y: 180 });
     },
-    npcs() { },
+    npcs() { if (npcHere('Deborah') && !currentMeetingIn('small')) person(560, FEET + 2, Object.assign({}, CAST.Deborah, { seed: 2, dir: -1, bob: Math.sin(performance.now() / 800) })); },
     hotspots() {
       return [
         { label: 'chair', x: 300, y: 330, w: 280, h: 100, walkX: 400, actions: () => [
@@ -359,7 +366,7 @@ const SCENES = {
           { label: 'read the booking', fn: () => act(1, {}, 'BOOKED: "Hold" — Deborah. all day. recurring. since 2021. ends: never.') },
         ] },
         { label: 'exit', x: 860, y: 180, w: 80, h: 212, walkX: 900, exit: 'desk' },
-      ];
+      ].concat(npcHere('Deborah') && !currentMeetingIn('small') ? [{ label: 'Deborah', x: 535, y: 280, w: 50, h: 175, walkX: 640, talk: 'Deborah' }] : []);
     },
   },
 
@@ -398,7 +405,7 @@ const SCENES = {
       const open = npcHere('Cafe');
       const hs = [
         { label: 'elevator', x: 20, y: 170, w: 80, h: 222, walkX: 60, go: () => goScene('elevator') },
-        { label: 'food counter', x: 150, y: 270, w: 230, h: 100, walkX: 265, actions: () => open ? [
+        { label: 'food counter', x: 150, y: 270, w: 230, h: 100, walkX: 265, actions: () => open && rel('Cafe') < 15 ? [{ label: 'she won\'t serve you. she\'s "on break". she isn\'t.', disabled: true, fn: () => { } }] : open ? [
           buy('Buddha bowl (15m)', 14, { hunger: -55, poop: 15, energy: 5 }, 15, 'you eat a Buddha bowl. it is quinoa and disappointment. you feel more enlightened about the price.'),
           buy('sad wrap (8m)', 8, { hunger: -35, poop: 10 }, 8, 'you eat a sad wrap. it\'s wet in the middle. you relate.'),
         ] : [{ label: 'the counter is closed', disabled: true, fn: () => { } }] },
@@ -420,7 +427,10 @@ const SCENES = {
           'they ask what you do. you explain. they say "oh, so like, AI?" you say yes. it\'s easier.',
         ])); } },
         { label: 'wave awkwardly', fn: () => act(1, {}, 'you wave. one of them waves back, but at someone behind you.') },
+        { label: 'talk to Chloe', fn: () => startTalk('Marketing1') },
+        { label: 'talk to Marcus', fn: () => startTalk('Marketing2') },
       ] });
+      if (open) hs.push({ label: 'cafeteria lady', x: 232, y: 196, w: 56, h: 64, walkX: 265, talk: 'Cafe' });
       if (G.today.cake) hs.push({ label: 'birthday cake', x: 760, y: 320, w: 60, h: 40, walkX: 790, actions: () => [
         { label: 'eat cake (5m)', fn: () => { G.today.cake = false; act(5, { hunger: -18, stress: -4, poop: 5 }, 'you eat the last piece of birthday cake. you don\'t know whose birthday it was. neither did they.'); } },
       ] });
@@ -456,6 +466,7 @@ const SCENES = {
         { label: 'occupied stall', x: 220, y: 170, w: 140, h: 250, walkX: 290, actions: () => [
           { label: 'listen', fn: () => act(1, {}, pick(['"yep, sorry, you cut out — I\'m in a tunnel." they are not in a tunnel.', '"no, totally, I\'m at my desk." a flush. a long pause. "...it\'s a very loud desk."', 'it\'s Brad. he\'s recording a LinkedUp voice note about "showing up for yourself".'])) },
           { label: 'knock', fn: () => act(1, { stress: 2 }, 'a voice says "occupied" in the tone of someone presenting a quarterly update.') },
+          { label: 'talk to whoever is in there', fn: () => startTalk('Stall', { x: 290, y: 250, s: 1 }) },
         ] },
         { label: 'mirror', x: 440, y: 120, w: 180, h: 120, walkX: 530, actions: () => [
           { label: 'look at yourself', fn: () => act(1, { stress: 1 }, pick(MIRROR_LINES)) },
@@ -507,7 +518,7 @@ const SCENES = {
       for (let i = 0; i < 4; i++) line(495 + i * 40, 418, 490 + i * 40, 450, '#f4f1ea', 4);
       // sunbather (lying down, very still, very relaxed. you hate them a little.)
       ctx.save(); ctx.translate(700, 432); ctx.rotate(-Math.PI / 2 + 0.02);
-      person(0, 0, Object.assign({}, CAST.Marketing1, { shirt: '#e39b3c', pants: '#e39b3c', seed: 6, face: 'tired' }));
+      person(0, 0, Object.assign({}, CAST.Sunbather, { seed: 6 }));
       ctx.restore();
       // seagull
       const gx = 640 + Math.sin(t * 0.4) * 25;
@@ -544,6 +555,7 @@ const SCENES = {
         { label: 'arcade', x: 830, y: 250, w: 80, h: 150, walkX: 820, actions: () => [
           { label: 'play Ducks In A Row ($2.00)', disabled: G.money < 2, fn: () => { fx({ money: -2 }); openMini('ducks', { where: 'beach' }); } },
         ] },
+        { label: 'sunbather', x: 690, y: 372, w: 90, h: 60, walkX: 790, talk: 'Sunbather' },
         { label: 'seagull', x: 615, y: 380, w: 60, h: 50, walkX: 600, actions: () => [
           { label: 'make eye contact', fn: () => act(1, { stress: 1 }, 'the seagull looks at you. it knows you have chips. it knows you have nothing else.') },
         ] },
@@ -584,11 +596,14 @@ const SCENES = {
           buy('chocolate bar (1m)', 2.5, { hunger: -10, energy: 6, stress: -3 }, 1, 'you eat a chocolate bar in three bites. you have achieved something today.'),
           buy('mouse jiggler (1m)', 12, { stress: -4 }, 1, 'a USB mouse jiggler. "for gaming", he says, winking. on work-from-home days you will never show as "away" again.'),
         ].map(a => (a.label.startsWith('mouse') && G.jiggler) ? { label: 'mouse jiggler (owned)', disabled: true, fn: () => { } } : wrapJiggler(a)) },
-        { label: 'the dairy guy', x: 330, y: 230, w: 300, h: 100, walkX: 470, actions: () => [
+        { label: 'the dairy guy', x: 330, y: 230, w: 300, h: 100, walkX: 470, actions: () => rel('DairyGuy') < 15 ? [
+          { label: 'he won\'t serve you. there\'s a polaroid of you behind the counter.', disabled: true, fn: () => { } },
+          { label: 'talk to him', fn: () => startTalk('DairyGuy') },
+        ] : [
+          { label: 'talk to him', fn: () => startTalk('DairyGuy') },
           buy('mince & cheese pie (5m)', 5, { hunger: -40, poop: 14, energy: 4 }, 5, 'you eat a mince and cheese pie. it is 3000 degrees inside. it\'s the best thing that\'s happened all week.'),
           buy('egg sandwich (5m)', 7, { hunger: -35, poop: 10 }, 5, 'you eat an egg sandwich. somewhere, on a bus, a man nods approvingly.'),
           buy('lotto ticket', 5, { stress: -2 }, 1, null),
-          { label: 'chat (3m)', fn: () => act(3, { stress: -4 }, pick(DAIRY_LINES)) },
         ].map(a => a.label.startsWith('lotto') ? wrapLotto(a) : a) },
         { label: 'drinks fridge', x: 660, y: 150, w: 120, h: 242, walkX: 720, actions: () => [
           buy('energy drink (2m)', 4, { energy: 25, pee: 12, stress: 6 }, 2, 'you drink a can of something called V-OLT. your heart is now doing a podcast.'),
