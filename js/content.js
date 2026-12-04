@@ -151,5 +151,7 @@ const DAY_FLAVOUR = [
   'you dreamt about a spreadsheet. you were cell B12. you were empty.',
   'it\'s the middle of the week. everything is the middle of the week.',
   'the return-to-office policy says "flexibility". your badge says "required".',
-  'friday. the word feels like a promise that has been broken before.',
+  'friday. the word feels like a promise that has been broken before. also: payday.',
+  'saturday. no alarm. you wake up at the alarm time anyway, out of spite.',
+  'sunday. you can hear monday coming, like a bus you don\'t want to catch.',
 ];

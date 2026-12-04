@@ -2,8 +2,10 @@
 // ---------------------------------------------------------------------------
 // Game: state, the clock, your body, work, meetings, power grabs, rendering.
 // ---------------------------------------------------------------------------
-const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'];
-const DAYTYPE = ['office', 'wfh', 'office', 'office', 'wfh'];
+const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+const DAYTYPE = ['office', 'wfh', 'office', 'office', 'wfh', 'weekend', 'weekend'];
+const PAY_RATE = 31.5; // dollars per logged hour
+const OFFICE_SCENES = ['lobby', 'elevator', 'desk', 'big', 'small', 'cafeteria', 'toilets'];
 const STATK = ['hunger', 'energy', 'stress', 'pee', 'poop'];
 const BAR = {
   hunger: { label: 'HUNGER', col: '#d19a4a' },
@@ -30,13 +32,36 @@ function newGame() {
     money: 60, fridge: 3, vis: 5, done: 0, manual: 0, ai: 0, aiMess: 0, stolen: 0,
     accidents: 0, breakdowns: 0, tasks: [], usedTasks: [], meetings: [], wet: false,
     flags: {}, today: {}, warned: {}, bradHostile: false, jiggler: false, lotto: false,
-    lastEvent: 0, lastLaptop: 0, inMeeting: null, elevFrom: 'lobby', reviewed: false,
+    lastEvent: 0, inMeeting: null, elevFrom: 'lobby', reviewed: false,
+    weekMins: 0, overtime: 0, lateMins: 0, lastWork: 0, lastBoss: 0, mini: null, wishlist: 0,
+    pay: null, verdict: null, duckBest: 0,
   };
 }
 
 // --- helpers ------------------------------------------------------------------
 function isOfficeDay() { return DAYTYPE[G.day] === 'office'; }
-function isWorkHours() { return G.time >= 9 * 60 && G.time < 17 * 60 + 30; }
+function isWeekend() { return DAYTYPE[G.day] === 'weekend'; }
+function isWorkHours() { return !isWeekend() && G.time >= 9 * 60 && G.time < 17 * 60; }
+function isLunch() { return G.time >= 12 * 60 && G.time < 13 * 60; }
+function atWork() {
+  if (isWeekend()) return false;
+  if (isOfficeDay()) return !!G.today.clockedIn && OFFICE_SCENES.includes(G.scene);
+  return !!G.today.loggedIn && (G.scene === 'home' || !!G.inMeeting);
+}
+function clockStatus() {
+  if (isWeekend()) return 'NO WORK (IN THEORY)';
+  if (G.time < 9 * 60) return 'BEFORE WORK';
+  if (G.time >= 17 * 60) return atWork() ? 'UNPAID OVERTIME' : 'OFF THE CLOCK';
+  if (isLunch()) return 'LUNCH BREAK';
+  return atWork() ? 'ON THE CLOCK' : 'NOT AT WORK (!)';
+}
+function markWork() { G.lastWork = G.time; }
+function clockIn() {
+  if (G.today.clockedIn || isWeekend()) return;
+  G.today.clockedIn = true;
+  if (G.time > 9 * 60 + 5 && G.time < 17 * 60 && !G.today.lateCounted) { G.today.lateCounted = true; G.lateMins += G.time - 9 * 60; }
+  markWork();
+}
 function openTasks() { return G.tasks; }
 function aiPct() { const tot = G.ai + G.manual; return tot ? Math.round(100 * G.ai / tot) : 0; }
 function sceneName() { return SCENES[G.scene].name; }
@@ -45,6 +70,7 @@ function currentMeetingIn(room) { return G.inMeeting && G.inMeeting.room === roo
 function say(text) { if (text) caption = { text, t: performance.now() }; }
 function ask(title, text, options, o = {}) {
   const m = { title, text, options, portrait: o.portrait };
+  SND.sfx(/incoming call/i.test(title) ? 'ring' : /Uh oh|Oh no/.test(title) ? 'fart' : 'ping');
   if (o.first) queue.unshift(m); else queue.push(m);
 }
 function fx(e) {
@@ -80,6 +106,7 @@ function whereNote() {
     case 'bus': return ' you are on the bus. everyone can hear.';
     case 'elevator': return ' you are in the elevator. the signal is one bar.';
     case 'cafeteria': return ' you are mid-bite.';
+    case 'beach': return ' you are at the beach. there are seagulls. they are loud.';
     default: return '';
   }
 }
@@ -92,8 +119,12 @@ function minuteTick(passive) {
   const s = G.s;
   s.hunger += 0.1; s.energy -= 0.075; s.pee += 0.13; s.poop += 0.05;
   let st = 0;
+  if (isWorkHours() && !isLunch() && atWork()) G.weekMins++;
+  if (!isWeekend() && G.time >= 17 * 60 && G.time < 22 * 60 && atWork() && isOfficeDay()) G.overtime++;
   if (isWorkHours()) st += 0.02 + 0.008 * G.tasks.length;
   if (G.scene === 'home' && !isWorkHours()) st -= 0.06;
+  if (isWeekend()) st -= 0.03;
+  if (G.day === 6 && G.time >= 16 * 60) st += 0.05; // the sunday scaries
   if (s.hunger > 70) st += 0.03;
   if (s.energy < 25) st += 0.03;
   if (G.wet) st += 0.08;
@@ -271,7 +302,7 @@ function runMeeting(m, o) {
   };
   const finish = () => {
     advanceTime(m.dur - per * rounds);
-    G.inMeeting = null; m.state = 'done';
+    G.inMeeting = null; m.state = 'done'; markWork();
     const outs = [
       () => { const t = addTask(); return `meeting over. action item: you now own "${t.name}".`; },
       () => 'the meeting ends. it is agreed that there should be a follow-up meeting.',
@@ -295,10 +326,24 @@ function timeEvents() {
       { label: '"working from the lobby today"', fn: () => { fx({ vis: -3, stress: 2 }); say('Greg sends a thumbs up. a thumbs up is never just a thumbs up.'); } },
     ], { portrait: 'Greg' });
   }
-  if (t >= 12 * 60 + 30 && once('lunch')) say('it\'s lunchtime. nobody takes lunch. they eat at their desks, angrily, in front of spreadsheets.');
-  if (t >= 17 * 60 + 30 && once('leave')) say('people start leaving, one by one, without saying goodbye. a light turns itself off. you can go home now.');
+  if (!isWeekend()) {
+    if (t >= 9 * 60 && t < 9 * 60 + 30 && once('clockon')) say(atWork() ? '9:00. you are on the clock. the clock is on you.' : '9:00. work has started. you are not at work. the clock knows.');
+    if (t >= 12 * 60 && t < 12 * 60 + 30 && once('lunch')) say('12:00 — LUNCH BREAK (12–1). officially an hour. nobody has ever taken the full hour. they eat at their desks, angrily.');
+    if (t >= 13 * 60 && t < 13 * 60 + 30 && once('lunchover')) say('13:00. lunch is over. you are back on the clock. you were never really off it.');
+    if (t >= 17 * 60 && once('leave')) say('17:00. you are officially off the clock. nobody moves. then, one by one, people leave without saying goodbye.');
+    if (G.day === 4 && t >= 17 * 60 && G.reviewed && once('payslip')) payslip();
+  } else {
+    if (t >= 11 * 60 && once('wkndemail')) {
+      ask('Email', G.day === 5 ? 'Greg (Saturday, 11:02am): "no need to reply, just FYI!!" — it is a 40-slide deck. it requires a reply.' : 'Greg (Sunday, 11:14am): "quick thought for Monday 🙂" — the thought is not quick. the thought is a new project.', [
+        { label: 'reply now', fn: () => { advanceTime(15); fx({ stress: 8, vis: 2 }); say('you reply on the weekend. Greg reacts with 👍 in 4 seconds. he was waiting.'); } },
+        { label: 'leave it till Monday', fn: () => { fx({ stress: 4 }); say('you leave it. you think about it every 11 minutes for the rest of the day.'); } },
+      ], { portrait: 'Greg' });
+    }
+    if (G.day === 6 && t >= 16 * 60 && once('scaries')) say('it\'s sunday afternoon. the scaries arrive on schedule. they are the most punctual thing in your life.');
+  }
   if (t >= 22 * 60 && G.scene !== 'home' && once('late')) say('it\'s 10pm. you should probably go home. the building is making noises.');
   if (G.day === 4 && t >= 16 * 60 + 30 && !G.reviewed && !G.inMeeting) { G.reviewed = true; performanceReview(); }
+  if (G.day === 4 && t >= 17 * 60 && G.reviewed && !G.inMeeting && once('payslip')) payslip();
   if (t >= 23 * 60 + 30 && once('passout')) passOut();
 }
 
@@ -319,20 +364,36 @@ const EVENTS = [
 function randomEvents() {
   if (queue.length) return;
   if (!isWorkHours()) return;
-  if (!isOfficeDay() && !G.jiggler && G.time - G.lastLaptop > 80) {
-    G.lastLaptop = G.time;
-    ask('Hudl', `Greg: "hey! you\'re showing as \'away\' 👀 just checking in!! no pressure!!"${whereNote()}`, [
-      { label: '"was on a call!"', fn: () => { fx({ stress: 4 }); say('you were not on a call. you were living your life. that\'s not allowed between 9 and 5.'); } },
-      { label: 'wiggle the mouse aggressively', fn: () => { fx({ vis: -1, stress: 2 }); say('you wiggle the mouse. your status goes green. green means "alive". barely.'); } },
-    ], { portrait: 'Greg' });
-    return;
+  if (!isLunch() && !G.inMeeting && G.time - G.lastWork > 75 && G.time - G.lastBoss > 60) {
+    if (G.jiggler && !isOfficeDay() && G.scene === 'home') { G.lastBoss = G.time; }
+    else { bossCall(); return; }
   }
+  if (isLunch() && !chance(0.2)) return;
   if (G.time - G.lastEvent < 25) return;
   if (!chance(1 / 30)) return;
   G.lastEvent = G.time;
   const ok = EVENTS.filter(e => e.ok());
   let r = rand() * ok.reduce((a, e) => a + e.w, 0);
   for (const e of ok) { r -= e.w; if (r <= 0) { e.run(); return; } }
+}
+
+function bossCall() {
+  G.lastBoss = G.time;
+  const wfh = !isOfficeDay(), t = G.tasks[0];
+  let open;
+  if (G.scene === 'beach') open = 'Greg is calling. "hey!! quick one... is that seagulls? are you at the BEACH?" there is a long pause. a seagull screams.';
+  else if (wfh) open = 'Greg is calling. "hey! you\'ve been showing as \'away\' for a while 👀 just checking in!! what are you working on right now?"' + whereNote();
+  else if (G.scene === 'desk') open = 'Greg is calling you from six metres away. he waves. "hey! just checking in. what are you working on right now? nothing\'s moved on the board."';
+  else open = 'Greg is calling. "hey, I swung by your desk — it\'s empty 👀 where are you? what are you working on?"' + whereNote();
+  ask('Hudl — incoming call (Greg)', open, [
+    { label: t ? `"${t.name} — nearly done!"` : '"the Q3 thing!"', fn: () => {
+      markWork(); fx({ stress: 6 });
+      say(t ? `"amazing! can you send it over by 3?" it is ${fmtTime(G.time)}. you were not nearly done. you are now very nearly starting.` : '"love it. which Q3 thing?" you say "all of it". he says "love it" again.');
+    } },
+    { label: '"honestly? nothing right now."', fn: () => { markWork(); fx({ vis: -4, stress: -3 }); say('a long silence. "...love the honesty," he says. you can hear him writing something down. it\'s your name.'); } },
+    { label: wfh ? '"sorry, my internet dropped out"' : '"sorry, I\'m in the toilet"', fn: () => { markWork(); fx({ vis: -2, stress: 3 }); say(wfh ? 'your internet is fine. it is the only thing in your life that is fine.' : '"no worries!!" says Greg. "send me a status update when you\'re... done." he hangs up. he does not hang up. he hangs up.'); } },
+  ], { portrait: 'Greg' });
+  if (G.scene === 'beach') fx({ vis: -3 });
 }
 
 function evBradTake() {
@@ -365,7 +426,7 @@ function evIntern() {
 function evCall() {
   const who = pick(['Deborah', 'Greg', 'Brad', 'Tyler', 'Kev']);
   ask('Hudl — incoming call', `${CAST[who].name} is calling you.${whereNote()}`, [
-    { label: 'answer', fn: () => { const m = rint(15, 35); advanceTime(m); fx({ stress: 5, vis: 2 }); say(pick(CALL_LINES).replace('{who}', who) + ` (${m} minutes)`); } },
+    { label: 'answer', fn: () => { const m = rint(15, 35); advanceTime(m); markWork(); fx({ stress: 5, vis: 2 }); say(pick(CALL_LINES).replace('{who}', who) + ` (${m} minutes)`); } },
     { label: 'answer on mute and keep working', fn: () => {
       advanceTime(20);
       if (chance(0.45)) { fx({ stress: 9, vis: -3 }); say(`${who} asks you a direct question. you unmute and say "sorry, you cut out there". nobody cut out.`); }
@@ -433,12 +494,19 @@ function completeTask(t, viaAI) {
   return '';
 }
 function computerActions(home) {
-  G.lastLaptop = G.time;
+  if (home && !isOfficeDay() && !isWeekend() && !G.today.loggedIn && G.time >= 8 * 60 && G.time < 17 * 60) {
+    G.today.loggedIn = true;
+    if (G.time > 9 * 60 + 5) G.lateMins += G.time - 9 * 60;
+    markWork();
+    say(G.time > 9 * 60 + 5 ? `you log on at ${fmtTime(G.time)}. your status goes green. Greg notices the timestamp.` : 'you log on. your status goes green. you are, legally, at work in your pyjamas.');
+  }
   const t = G.tasks[0];
   const acts = [];
-  if (t) {
+  if (isWeekend()) {
+    acts.push({ label: 'check work email (5m)', fn: () => act(5, { stress: 8, vis: 1 }, pick(['it\'s the weekend. you check work email anyway. 14 unread. all from Greg. all "no need to reply".', 'you check email. Deborah has scheduled a 7:30am Monday "pre-sync". you can feel your Sunday dying.'])) });
+  } else if (t) {
     acts.push({ label: `work on "${t.name}" (20m)`, fn: () => {
-      advanceTime(20); G.lastLaptop = G.time;
+      advanceTime(20); markWork();
       t.progress++;
       let msg = pick([
         'it takes 4 minutes. you spend 16 minutes making it look like it took longer.',
@@ -451,7 +519,7 @@ function computerActions(home) {
       say(msg); selected = null;
     } });
     acts.push({ label: 'ask OfficeBrain™ to do it (2m)', fn: () => {
-      advanceTime(2); G.lastLaptop = G.time;
+      advanceTime(2); markWork();
       let msg;
       if (chance(0.62)) {
         msg = `OfficeBrain™ did "${t.name}" in 9 seconds. it would have taken you 4 minutes. you feel nothing. that\'s the feature.`;
@@ -471,18 +539,27 @@ function computerActions(home) {
       say(msg); selected = null;
     } });
   } else {
-    acts.push({ label: 'ask Greg for more work', fn: () => { addTask(); addTask(); act(5, { vis: 3, stress: 4 }, 'you ask for more work. Greg looks at you like you\'ve shown him a magic trick. you get two tasks. you get no raise.'); } });
-    acts.push({ label: 'look busy (15m)', fn: () => act(15, { vis: 1, stress: -2 }, 'you open a spreadsheet and scroll it with a serious face. you\'re very good at this. it\'s your real job.') });
+    acts.push({ label: 'ask Greg for more work', fn: () => { addTask(); addTask(); markWork(); act(5, { vis: 3, stress: 4 }, 'you ask for more work. Greg looks at you like you\'ve shown him a magic trick. you get two tasks. you get no raise.'); } });
+    acts.push({ label: 'look busy (15m)', fn: () => markWork() || act(15, { vis: 1, stress: -2 }, 'you open a spreadsheet and scroll it with a serious face. you\'re very good at this. it\'s your real job.') });
   }
-  acts.push({ label: 'check Hudl messages (10m)', fn: () => { G.lastLaptop = G.time + 10; act(10, { stress: 2 }, pick(HUDL_MSGS)); } });
-  acts.push({ label: 'scroll LinkedUp (15m)', fn: () => act(15, { stress: -5, energy: -2 }, 'LinkedUp: ' + pick(LINKEDUP_POSTS)) });
-  if (G.time >= 17 * 60 + 30 && G.time < 22 * 60 && !home) {
-    acts.push({ label: 'stay late to be seen (60m)', fn: () => act(60, { vis: 4, stress: 8, energy: -6 }, 'you stay late so people can see you staying late. nobody is here to see it. the cleaner sees it. the cleaner is not impressed.') });
-  } else if (home && !isWorkHours()) {
-    acts.push({ label: 'watch a video about productivity (20m)', fn: () => act(20, { stress: -3, energy: -3 }, 'you watch a 20-minute video about not wasting time. it has a sponsor segment about a to-do app.') });
+  if (!isWeekend()) acts.push({ label: 'check Hudl messages (10m)', fn: () => { markWork(); act(10, { stress: 2 }, pick(HUDL_MSGS)); } });
+  const hostLabel = selected ? selected.label : 'computer';
+  acts.push({ label: 'slack off ▸ (doomscroll, holidays, ducks)', fn: () => { selected = { label: hostLabel, actions: () => slackActions() }; } });
+  if (G.time >= 17 * 60 && G.time < 22 * 60 && !home && !isWeekend()) {
+    acts.push({ label: 'stay late to be seen (60m, unpaid)', fn: () => { markWork(); act(60, { vis: 4, stress: 8, energy: -6 }, 'you stay late so people can see you staying late. nobody is here to see it. the cleaner sees it. the cleaner is not impressed. (unpaid.)'); } });
   }
-  if (home && !isOfficeDay() && isWorkHours() && acts.length < 5) acts.push({ label: 'join a call from bed (10m)', fn: () => act(10, { stress: -2, energy: 2, vis: 1 }, 'you take a call lying down with your camera angled at the ceiling. you say "great point" twice. nobody can tell.') });
+  if (home && !isOfficeDay() && isWorkHours() && acts.length < 5) acts.push({ label: 'join a call from bed (10m)', fn: () => { markWork(); act(10, { stress: -2, energy: 2, vis: 1 }, 'you take a call lying down with your camera angled at the ceiling. you say "great point" twice. nobody can tell.'); } });
   return acts.slice(0, 5);
+}
+
+function slackActions() {
+  return [
+    { label: 'doomscroll FEEDR', fn: () => openMini('scroll') },
+    { label: 'browse holidays (WanderLess.travel)', fn: () => openMini('holiday') },
+    { label: 'play Ducks In A Row', fn: () => openMini('ducks', { where: G.scene }) },
+    { label: 'watch a video about productivity (20m)', fn: () => act(20, { stress: -3, energy: -3 }, 'you watch a 20-minute video about not wasting time. it has a sponsor segment about a to-do app.') },
+    { label: 'LinkedUp (15m)', fn: () => act(15, { stress: 3, energy: -2 }, 'LinkedUp: ' + pick(LINKEDUP_POSTS)) },
+  ];
 }
 
 function bradActions() {
@@ -518,16 +595,24 @@ function gregActions() {
 // --- moving around --------------------------------------------------------------------------
 function goScene(id) {
   const prev = G.scene;
-  if (id === 'elevator') { G.elevFrom = prev; G.today.elevNpc = chance(0.4); }
+  if (id === 'elevator') { G.elevFrom = prev; G.today.elevNpc = chance(0.4); if (prev === 'lobby' && !isWeekend()) clockIn(); }
+  if (id === 'beach' && isWeekend()) G.flags.beach = true;
+  if (OFFICE_SCENES.includes(id) && id !== 'lobby' && !isWeekend()) clockIn();
   G.scene = id;
   const hs = SCENES[id].hotspots();
-  const PREF = { elevator: /elevator/i, bus: /street|front door/i, dairy: /street/i, lobby: /street/i };
+  const PREF = { elevator: /elevator/i, bus: /street|front door|bus stop/i, dairy: /street/i, lobby: /street/i };
   const back = hs.find(h => h.exit === prev) || (PREF[prev] ? hs.find(h => PREF[prev].test(h.label)) : null);
   player.x = player.tx = back ? back.walkX : 480;
   player.onArrive = null; selected = null;
+  SND.setScene(id);
+  if (id === 'elevator' || prev === 'elevator') SND.sfx('ding');
   if (SCENES[id].enter) SCENES[id].enter(prev);
 }
 function catchBus(from) {
+  if ((from === 'lobby' || from === 'dairy') && G.today.clockedIn) {
+    G.today.clockedIn = false;
+    if (isWorkHours()) { fx({ vis: -2 }); say('you leave the building during work hours. the badge gate beeps. it sounded disappointed.'); }
+  }
   const wait = rint(2, 14);
   advanceTime(wait);
   G.today.egg = chance(0.5);
@@ -543,6 +628,8 @@ function rideBus(dest) {
     ask('Bus', ev, [{ label: 'endure', fn: () => { } }]);
   }
   goScene(dest);
+  SND.sfx('ding');
+  if (dest === 'beach') return;
   say(dest === 'home' ? 'you\'re home. the door sticks. the door has always stuck.' : dest === 'dairy' ? 'you get off at the dairy. the bell on the door goes "ding". it\'s the only thing that greets you all day.' : 'you arrive at SYNERGEX. the building looks at you. you look at the building.');
 }
 function rideElevator(dest) {
@@ -576,27 +663,36 @@ function scratchLotto() {
 
 // --- days -----------------------------------------------------------------------------------
 function startDay() {
-  if (G.day > 0 && G.tasks.length) G.s.stress = clamp(G.s.stress + G.tasks.length * 3, 0, 90);
-  G.time = 7 * 60 - 2;
+  if (G.day > 0 && G.tasks.length && !isWeekend()) G.s.stress = clamp(G.s.stress + G.tasks.length * 3, 0, 90);
+  G.time = isWeekend() ? 8 * 60 - 2 : 7 * 60 - 2;
+  G.mini = null;
   G.scene = 'home'; player.x = player.tx = 200; player.onArrive = null; selected = null;
   G.today = {}; G.wet = false;
-  G.lastEvent = 9 * 60; G.lastLaptop = 9 * 60;
-  for (let i = 0; i < 3; i++) addTask();
-  if (G.day === 2) G.money += 12.4;
-  G.meetings = makeSchedule(G.day);
+  G.lastEvent = 9 * 60; G.lastWork = 9 * 60; G.lastBoss = 0;
+  if (!isWeekend()) { for (let i = 0; i < 3; i++) addTask(); G.meetings = makeSchedule(G.day); }
+  else G.meetings = [];
   queue = []; caption = null;
   G.mode = 'daycard';
 }
 function wakeUp() {
   G.mode = 'play';
-  ask('6:58am', 'the alarm goes off. it is the same alarm it has always been. ' + (isOfficeDay() ? 'it\'s an office day. be at your desk (floor 3) by 9.' : 'it\'s a work-from-home day. your laptop is 2 metres from your bed. so is your job.'), [
-    { label: 'get up', fn: () => say(G.day === 2 ? 'payday! $1,840 in. rent $1,827.60 out. you are $12.40 richer. treat yourself to most of a pie.' : 'you get up. your knees make a sound. you\'re not sure which one.') },
+  SND.setScene('home');
+  if (isWeekend()) {
+    ask('7:58am', G.day === 5 ? 'no alarm today. you wake up at 7:58 anyway. your body is a company asset now. it\'s SATURDAY. the beach is one bus ride away.' : 'sunday. the last free day. you can already feel monday, like weather coming in.', [
+      { label: 'get up', fn: () => say('it\'s the weekend. nobody can schedule you. (they can. they will.)') },
+      { label: 'stay in bed (30m)', fn: () => { advanceTime(30); fx({ energy: 8, stress: -4 }); say('you stay in bed. it\'s the best meeting you\'ve had all week.'); } },
+    ]);
+    return;
+  }
+  ask('6:58am', 'the alarm goes off. it is the same alarm it has always been. ' + (isOfficeDay() ? 'it\'s an office day. work hours are 9:00–17:00, lunch 12–1. be at your desk (floor 3) by 9.' : 'it\'s a work-from-home day. log on to the laptop by 9:00. your laptop is 2 metres from your bed. so is your job.'), [
+    { label: 'get up', fn: () => say('you get up. your knees make a sound. you\'re not sure which one.') },
     { label: 'snooze (15m)', fn: () => { advanceTime(15); fx({ energy: 4, stress: 2 }); say('you snooze. the next 15 minutes feel like 15 seconds. that\'s how time works now.'); } },
   ]);
 }
 function sleepNight() {
   selected = null;
-  if (G.day >= 4) { performanceReview(); return; }
+  if (G.day === 4 && !G.reviewed) { G.reviewed = true; performanceReview(); return; }
+  if (G.day >= 6) { G.mode = 'end'; return; }
   const mins = (24 * 60 + 7 * 60) - G.time;
   const hrs = mins / 60;
   G.s.energy = clamp(10 + hrs * 9.5, 0, 100);
@@ -609,7 +705,7 @@ function sleepNight() {
   startDay();
 }
 function passOut() {
-  if (G.day >= 4) return performanceReview();
+  if (G.day >= 6) { G.mode = 'end'; return; }
   const where = sceneName().toLowerCase();
   G.s.energy = 30;
   G.s.stress = clamp(G.s.stress + 15, 0, 95);
@@ -622,8 +718,37 @@ function passOut() {
 function performanceReview() {
   G.inMeeting = null;
   ask('Hudl — 1:1 Performance Chat', 'Greg: "thanks for jumping on! this\'ll be quick." it is not quick. he shares a dashboard you have never seen. it has your face on it.', [
-    { label: 'see how it went', fn: () => { G.mode = 'end'; } },
+    { label: 'see how it went', fn: () => {
+      G.verdict = outcome();
+      ask('Performance Review: ' + G.verdict[0], G.verdict[1] + '\n\nGreg: "great chat! enjoy the weekend!! (check your email)"', [
+        { label: 'it\'s nearly the weekend', fn: () => say('your review is done. payroll runs at 5pm. the weekend is right there, like a mirage.') },
+      ], { first: true, portrait: 'Greg' });
+    } },
   ], { first: true, portrait: 'Greg' });
+}
+
+function payslip() {
+  const hrs = G.weekMins / 60, gross = hrs * PAY_RATE;
+  const tax = gross * 0.22, ret = gross * 0.03, lic = 39.99, pizza = 12, late = G.lateMins / 60 * PAY_RATE;
+  const net = Math.max(0, Math.round((gross - tax - ret - lic - pizza - late) * 100) / 100);
+  G.money = Math.round((G.money + net) * 100) / 100;
+  G.pay = { hrs, gross, net, overtime: G.overtime / 60 };
+  SND.sfx('cash');
+  const $ = v => '$' + v.toFixed(2);
+  ask('Payslip — SYNERGEX Payroll', [
+    `hours logged: ${hrs.toFixed(1)}h × ${$(PAY_RATE)}/h (35h expected)`,
+    `gross pay: ${$(gross)}`,
+    `income tax: −${$(tax)}`,
+    `retirement (3%): −${$(ret)}`,
+    `OfficeBrain™ seat licence: −${$(lic)} (you pay for the AI that is replacing you)`,
+    `pizza friday levy: −${$(pizza)} (there was no pizza)`,
+    `late arrivals docked (${G.lateMins} min): −${$(late)}`,
+    `overtime worked: ${(G.overtime / 60).toFixed(1)}h — unpaid ("passion")`,
+    ``,
+    `NET PAY: ${$(net)} — deposited. balance: ${$(G.money)}`,
+  ].join('\n'), [
+    { label: 'take the money and run (to the weekend)', fn: () => say(net > 500 ? 'you have money. for the next 48 hours, you are a person with options. the beach is a bus ride away.' : 'that\'s it? that\'s it. still. the beach is free. mostly.') },
+  ], { first: false });
 }
 
 function outcome() {
@@ -641,6 +766,7 @@ function outcome() {
 // --- input --------------------------------------------------------------------------------------
 function onWorldClick(x, y) {
   if (!G || G.mode !== 'play' || queue.length) return;
+  if (G.mini) { miniClick(x, y); return; }
   if (y < 70 || y > 480) return;
   const hs = SCENES[G.scene].hotspots();
   for (let i = hs.length - 1; i >= 0; i--) {
@@ -669,6 +795,7 @@ function update(now) {
   const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
   if (now - lastBoil > 190) { BOIL++; lastBoil = now; FLICKER = chance(0.03); }
   if (!G || G.mode !== 'play' || queue.length) return;
+  if (G.mini) { updateMini(dt); return; }
   const dx = player.tx - player.x;
   if (Math.abs(dx) > 2) {
     const step = Math.sign(dx) * Math.min(Math.abs(dx), 320 * dt * (G.s.energy < 20 ? 0.6 : 1));
@@ -678,7 +805,7 @@ function update(now) {
     if (player.onArrive) { const cb = player.onArrive; player.onArrive = null; cb(); }
   }
   acc += dt;
-  while (acc >= SEC_PER_MIN && G.mode === 'play' && !queue.length) { acc -= SEC_PER_MIN; minuteTick(false); }
+  while (acc >= SEC_PER_MIN && G.mode === 'play' && !queue.length && !G.mini) { acc -= SEC_PER_MIN; minuteTick(false); }
   if (queue.length) acc = 0;
 }
 
@@ -727,7 +854,11 @@ function drawHUD() {
   rect(-5, -5, W + 10, 77, '#e9e4d6', null);
   line(-5, 70, W + 5, 70, INK, 3);
   txt(`${DAYS[G.day].slice(0, 3)} ${fmtTime(G.time)}`, 14, 40, 30, INK, 'left', FONT_UI, 'bold');
-  txt(`${isOfficeDay() ? 'OFFICE DAY' : 'WORK FROM HOME'} · $${G.money.toFixed(2)}`, 15, 61, 13, '#5a554c', 'left', FONT_UI, 'bold');
+  const st = clockStatus();
+  txt(`${isWeekend() ? 'WEEKEND' : isOfficeDay() ? 'OFFICE' : 'WFH'} · `, 15, 61, 12, '#5a554c', 'left', FONT_UI, 'bold');
+  setFont(12, FONT_UI, 'bold'); const sx = 15 + ctx.measureText(`${isWeekend() ? 'WEEKEND' : isOfficeDay() ? 'OFFICE' : 'WFH'} · `).width;
+  txt(st, sx, 61, 12, /NOT AT WORK/.test(st) ? '#c8553d' : /ON THE CLOCK/.test(st) ? '#3f7a3a' : '#5a554c', 'left', FONT_UI, 'bold');
+  txt(`$${G.money.toFixed(2)}`, 236, 40, 15, '#3f7a3a', 'right', FONT_UI, 'bold');
   const blink = Math.floor(performance.now() / 300) % 2 === 0;
   STATK.forEach((k, i) => {
     const x = 250 + i * 140, v = G.s[k];
@@ -738,7 +869,7 @@ function drawHUD() {
     if (v > 1) rect(x + 2, 25, 120 * v / 100, 14, BAR[k].col, null);
     if (bad && blink) rect(x - 2, 21, 128, 22, null, '#c8553d', 2.5);
   });
-  txt(`TASKS ${G.tasks.length} · DONE ${G.done} · VISIBILITY ${G.vis} · AI USE ${aiPct()}% · CREDIT STOLEN ${G.stolen}${G.wet ? ' · TROUSERS: COMPROMISED' : ''}`, 250, 61, 12, '#5a554c', 'left', FONT_UI, 'bold');
+  txt(`TASKS ${G.tasks.length} · DONE ${G.done} · VISIBILITY ${G.vis} · AI ${aiPct()}% · STOLEN ${G.stolen} · HOURS ${(G.weekMins / 60).toFixed(1)}/35${G.wet ? ' · TROUSERS: COMPROMISED' : ''}`, 250, 61, 12, '#5a554c', 'left', FONT_UI, 'bold');
 }
 
 function drawPanel() {
@@ -755,22 +886,32 @@ function drawPanel() {
   }
   const nm = nextMeeting();
   const t0 = G.tasks[0];
-  txt(`INBOX: ${G.tasks.length} task${G.tasks.length === 1 ? '' : 's'}${t0 ? ` — next up: "${t0.name}"` : ' — inbox zero. it feels like a trap.'}`, 16, 510, 15, INK, 'left', FONT_UI, 'bold');
-  txt(nm ? `NEXT MEETING: ${fmtTime(nm.t)} "${nm.title}" — ${isOfficeDay() ? ROOMNAME[nm.room] : 'Hudl call (from anywhere)'}` : 'NEXT MEETING: none. suspicious.', 16, 536, 15, INK, 'left', FONT_UI);
+  const fit = (str, maxW, size, w = '') => { setFont(size, FONT_UI, w); if (ctx.measureText(str).width <= maxW) return str; while (str.length > 4 && ctx.measureText(str + '…').width > maxW) str = str.slice(0, -1); return str + '…'; };
+  if (isWeekend()) {
+    txt(fit(G.day === 5 ? 'SATURDAY. no work. (Greg may disagree.) take the bus to the beach.' : 'SUNDAY. the last free day. bed when you\'re ready — monday is coming.', 650, 15, 'bold'), 16, 510, 15, INK, 'left', FONT_UI, 'bold');
+    txt(fit(G.pay ? `last pay: $${G.pay.net.toFixed(2)} for ${G.pay.hrs.toFixed(1)}h. balance: $${G.money.toFixed(2)}.` : `balance: $${G.money.toFixed(2)}`, 650, 15), 16, 536, 15, INK, 'left', FONT_UI);
+  } else {
+    txt(fit(`INBOX: ${G.tasks.length} task${G.tasks.length === 1 ? '' : 's'}${t0 ? ` — next up: "${t0.name}"` : ' — inbox zero. it feels like a trap.'}`, 650, 15, 'bold'), 16, 510, 15, INK, 'left', FONT_UI, 'bold');
+    txt(fit(nm ? `NEXT MEETING: ${fmtTime(nm.t)} "${nm.title}" — ${isOfficeDay() ? ROOMNAME[nm.room] : 'Hudl call (from anywhere)'}` : 'NEXT MEETING: none. suspicious.', 650, 15), 16, 536, 15, INK, 'left', FONT_UI);
+  }
   let hint;
-  if (G.time < 9 * 60 && isOfficeDay() && !G.today.arrived) hint = 'get to your desk on floor 3 by 9:00 — front door → bus → office → elevator.';
-  else if (G.time >= 17 * 60 + 30) hint = G.day === 4 ? 'the week is nearly over.' : 'you can go home and sleep now (bed, after 6pm).';
-  else if (!isOfficeDay()) hint = 'work from home: use the laptop. don\'t show as "away".';
-  else hint = 'tap things to walk over and do stuff. tap doors to leave. keep your body alive.';
-  txt(hint, 16, 562, 14, '#5a554c', 'left', FONT_HAND);
-  txt('do tasks · survive meetings · don\'t let anyone take the credit', 16, 585, 12, '#8a857a', 'left', FONT_HAND);
-  button(770, 494, 176, 92, 'check phone (calendar + tasks)', openPhone, { size: 15, bold: true });
+  if (isWeekend()) hint = 'front door → bus → the Beach. or stay in. nobody can make you. (they can.)';
+  else if (G.time < 9 * 60 && isOfficeDay() && !G.today.arrived) hint = 'be at your desk on floor 3 by 9:00 — front door → bus → office → elevator.';
+  else if (G.time < 9 * 60 + 30 && !isOfficeDay() && !G.today.loggedIn) hint = 'work from home: log on to the laptop by 9:00.';
+  else if (G.time >= 17 * 60) hint = G.day === 4 ? 'payday is at 5pm on friday. then: the weekend.' : 'you can go home now. sleep in your bed after 6pm.';
+  else if (!isOfficeDay()) hint = 'keep working on the laptop or Greg will call. lunch is 12–1.';
+  else hint = 'work hours 9–5, lunch 12–1. be seen working or Greg will call. keep your body alive.';
+  txt(fit(hint, 650, 14), 16, 562, 14, '#5a554c', 'left', FONT_HAND);
+  txt('payday: friday 5pm · $31.50/h logged · lateness is docked', 16, 585, 12, '#8a857a', 'left', FONT_HAND);
+  button(682, 494, 78, 92, SND.on ? 'sound: on' : 'sound: off', () => SND.toggle(), { size: 13 });
+  button(770, 494, 176, 44, 'check phone', openPhone, { size: 15, bold: true });
+  button(770, 543, 176, 43, 'doomscroll', () => openMini('scroll'), { size: 15, bold: true });
 }
 
 function openPhone() {
   const ms = G.meetings.slice().sort((a, b) => a.t - b.t).map(m => `${fmtTime(m.t)}  ${m.title} — ${isOfficeDay() ? ROOMNAME[m.room] : 'call'}${m.state === 'done' ? '  ✓' : m.state === 'missed' ? '  ✗ missed' : ''}`);
   const ts = G.tasks.map(t => `• ${t.name}${t.progress ? ' (half done)' : ''}`);
-  ask('Phone', `TODAY (${DAYS[G.day]}, ${isOfficeDay() ? 'office' : 'work from home'})\n${ms.join('\n')}\n\nTASKS\n${ts.join('\n') || '• none. suspicious.'}\n\nbattery: 14%. it is always 14%.`, [
+  ask('Phone', `TODAY (${DAYS[G.day]}, ${isWeekend() ? 'weekend' : isOfficeDay() ? 'office' : 'work from home'}) · work hours 9–5 · lunch 12–1\nhours logged this week: ${(G.weekMins / 60).toFixed(1)} / 35 · late: ${G.lateMins} min\n${ms.join('\n') || '(no meetings. it\'s the weekend.)'}\n\nTASKS\n${ts.join('\n') || '• none. suspicious.'}\n\nbattery: 14%. it is always 14%.`, [
     { label: 'put phone away', fn: () => { } },
   ]);
 }
@@ -856,20 +997,22 @@ function drawTitle() {
 function drawDayCard() {
   rect(-5, -5, W + 10, H + 10, '#141312', null);
   otxt(DAYS[G.day], W / 2, 230, 64, '#f4f1ea', '#141312');
-  txt(isOfficeDay() ? 'office day' : 'work from home day', W / 2, 275, 20, '#bdb6a6', 'center', FONT_HAND);
+  txt(isWeekend() ? 'the weekend' : isOfficeDay() ? 'office day' : 'work from home day', W / 2, 275, 20, '#bdb6a6', 'center', FONT_HAND);
   const extra = G.passedOut ? `you fell asleep in the ${G.passedOut} last night. you wake up at home somehow. there is a lanyard imprint on your face.` : DAY_FLAVOUR[G.day];
   wrap(extra, 640, 17).forEach((l, i) => txt(l, W / 2, 330 + i * 24, 17, '#e9e4d6', 'center'));
-  txt(`day ${G.day + 1} of 5`, W / 2, 420, 14, '#7f786b', 'center');
+  txt(`day ${G.day + 1} of 7`, W / 2, 420, 14, '#7f786b', 'center');
   button(W / 2 - 110, 450, 220, 54, 'wake up', () => { G.passedOut = null; wakeUp(); }, { size: 19, bold: true });
 }
 
 function drawEnd() {
   rect(-5, -5, W + 10, H + 10, '#d9d3c2', null);
-  const [title, body] = outcome();
-  txt('PERFORMANCE REVIEW', 40, 60, 16, '#5a554c', 'left', FONT_UI, 'bold');
+  const [title, body] = G.lotto ? outcome() : (G.verdict || outcome());
+  txt(G.lotto ? 'YOU WON THE LOTTO' : 'END OF THE WEEK · PERFORMANCE REVIEW', 40, 60, 16, '#5a554c', 'left', FONT_UI, 'bold');
   wrap(title, 600, 34, FONT_UI, 'bold').forEach((l, i) => otxt(l, 40, 105 + i * 40, 34, '#f4f1ea', INK, 'left'));
-  wrap(body, 560, 17).forEach((l, i) => txt(l, 40, 190 + i * 24, 17, INK));
+  const weekend = G.lotto ? '' : G.flags.beach ? ' you went to the beach on the weekend. for a few hours, you were a person. then it was sunday night.' : ' you spent the weekend thinking about work. then it was sunday night.';
+  wrap(body + weekend + (G.lotto ? '' : ' the alarm is set for monday.'), 560, 16).forEach((l, i) => txt(l, 40, 182 + i * 22, 16, INK));
   const stats = [
+    G.pay ? `pay: $${G.pay.net.toFixed(2)} net for ${G.pay.hrs.toFixed(1)}h logged (+${G.pay.overtime.toFixed(1)}h unpaid overtime)` : `hours logged: ${(G.weekMins / 60).toFixed(1)}h (payroll never ran)`,
     `tasks done: ${G.done} (most of them took 4 minutes)`,
     `visibility: ${G.vis}`,
     `AI usage: ${aiPct()}%  ·  AI incidents: ${G.aiMess}`,
@@ -877,11 +1020,11 @@ function drawEnd() {
     `accidents: ${G.accidents}  ·  breakdowns: ${G.breakdowns}`,
     `money left: $${G.money.toFixed(2)}`,
   ];
-  stats.forEach((s, i) => txt(s, 40, 330 + i * 22, 15, '#3d3a35', 'left', FONT_HAND));
+  stats.forEach((s, i) => txt(s, 40, 318 + i * 21, 15, '#3d3a35', 'left', FONT_HAND));
   person(800, 540, Object.assign({}, CAST.Greg, { seed: 3, h: 1.4 }));
   rect(650, 120, 260, 60, '#fbf8f0', INK, 2.5);
   txt('"great chat!"', 780, 157, 20, INK, 'center', FONT_HAND);
-  button(40, 480, 260, 56, 'clock in again', () => { newGame(); G.mode = 'title'; }, { size: 19, bold: true, fill: '#fff2a8' });
+  button(40, 486, 260, 56, 'clock in again', () => { newGame(); G.mode = 'title'; }, { size: 19, bold: true, fill: '#fff2a8' });
 }
 
 function render() {
@@ -894,7 +1037,7 @@ function render() {
   else {
     drawWorld();
     drawHUD();
-    drawPanel();
+    if (G.mini) drawMini(); else drawPanel();
     drawCaption();
     drawFloaters();
     if (queue.length) drawModal(queue[0]);

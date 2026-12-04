@@ -25,13 +25,16 @@ function buy(label, price, eff, mins, text) {
   return { label: `${label} ($${price.toFixed(2)})`, disabled: G.money < price, fn: () => { fx({ money: -price }); act(mins, eff, text); } };
 }
 
-function toiletActions(home) {
+function toiletActions(kind) {
+  const home = kind === 'home';
+  const PEE = { home: 'you pee. at home. in peace. this is what they took from you.', office: 'you pee. someone in the next stall is on a call. "yep, just multitasking."', beach: 'you pee in a public toilet with no door lock, holding the door shut with one foot. a core skill.' };
+  const POOP = { home: 'you poop. it\'s the most productive thing you\'ll do today.', office: 'you poop. technically you are being paid for this. it\'s the best-paid thing you\'ll do all day.', beach: 'you poop at the beach toilet block. there is sand in places sand has no business being.' };
   return [
-    { label: 'pee (2m)', fn: () => { act(2, {}, home ? 'you pee. at home. in peace. this is what they took from you.' : 'you pee. someone in the next stall is on a call. "yep, just multitasking."'); G.s.pee = 0; } },
-    { label: 'poop (8m)', fn: () => { act(8, {}, home ? 'you poop. it\'s the most productive thing you\'ll do today. you\'re being paid for this, technically.' : 'you poop. technically you are being paid for this. it\'s the best-paid thing you\'ll do all day.'); G.s.poop = 0; G.s.pee = 0; } },
+    { label: 'pee (2m)', fn: () => { act(2, {}, PEE[kind]); G.s.pee = 0; SND.sfx('flush'); } },
+    { label: 'poop (8m)', fn: () => { act(8, {}, POOP[kind]); G.s.poop = 0; G.s.pee = 0; SND.sfx('flush'); } },
     home
       ? { label: 'shower (15m)', fn: () => act(15, { stress: -8, energy: 5 }, 'you stand in the shower until the hot water gives up. you relate to the hot water.') }
-      : { label: 'hide in a stall and scroll (20m)', fn: () => act(20, { stress: -12, energy: -2 }, 'you sit fully clothed on a closed toilet lid and scroll. this is the only place nobody can schedule you.') },
+      : { label: 'sit on the closed lid and doomscroll', fn: () => { fx({ stress: -3 }); openMini('scroll'); } },
     { label: 'cry a little (5m)', fn: () => act(5, { stress: -10 }, 'you cry a little. it\'s efficient. you\'re back in 5. you even leave a little early.') },
   ];
 }
@@ -69,6 +72,7 @@ const SCENES = {
         { label: 'bed', x: 40, y: 320, w: 260, h: 110, walkX: 200, actions: () => [
           { label: night ? 'go to sleep' : 'go to sleep (only after 6pm. you are an adult.)', disabled: !night, fn: () => sleepNight() },
           { label: 'nap (30m)', fn: napHome },
+          { label: 'doomscroll in bed', fn: () => openMini('scroll') },
           { label: 'lie down and stare at the ceiling (15m)', fn: () => act(15, { stress: -6 }, 'you lie down and look at the ceiling. there\'s a damp patch shaped like Greg.') },
         ] },
         { label: 'window', x: 120, y: 120, w: 170, h: 130, walkX: 205, actions: () => [
@@ -84,7 +88,7 @@ const SCENES = {
           { label: 'make instant coffee (3m)', fn: () => act(3, { energy: 16, pee: 12, stress: 2 }, 'you make instant coffee. it tastes like a beige wall. it works.') },
         ] },
         { label: 'laptop', x: 640, y: 295, w: 100, h: 45, walkX: 690, actions: () => computerActions(true) },
-        { label: 'bathroom', x: 782, y: 190, w: 66, h: 202, walkX: 815, actions: () => toiletActions(true) },
+        { label: 'bathroom', x: 782, y: 190, w: 66, h: 202, walkX: 815, actions: () => toiletActions('home') },
         { label: 'front door', x: 872, y: 180, w: 76, h: 212, walkX: 905, go: () => catchBus('home') },
       ];
     },
@@ -130,6 +134,7 @@ const SCENES = {
         { label: 'stop bell', x: 700, y: 175, w: 44, h: 70, walkX: 720, actions: () => [
           { label: 'get off at: the Office', fn: () => rideBus('lobby') },
           { label: 'get off at: the Corner Dairy', fn: () => rideBus('dairy') },
+          { label: 'get off at: the Beach', fn: () => rideBus('beach') },
           { label: 'get off at: Home', fn: () => rideBus('home') },
         ] },
         { label: 'window', x: 40, y: 110, w: 200, h: 130, walkX: 150, actions: () => [
@@ -442,11 +447,12 @@ const SCENES = {
       rect(670, 220, 50, 60, '#e8e8e0', INK, 3); txt('DRY', 695, 256, 11, INK, 'center', FONT_UI, 'bold');
       door(860, 80, '#b7c4cf', 'exit', { y: 180 });
       txt('(someone is on a call in here)', 290, 215, 11, INK, 'center', FONT_HAND);
+      drawFartFx(290, 400);
     },
     npcs() { },
     hotspots() {
       return [
-        { label: 'stall', x: 60, y: 170, w: 140, h: 250, walkX: 130, actions: () => toiletActions(false) },
+        { label: 'stall', x: 60, y: 170, w: 140, h: 250, walkX: 130, actions: () => toiletActions('office') },
         { label: 'occupied stall', x: 220, y: 170, w: 140, h: 250, walkX: 290, actions: () => [
           { label: 'listen', fn: () => act(1, {}, pick(['"yep, sorry, you cut out — I\'m in a tunnel." they are not in a tunnel.', '"no, totally, I\'m at my desk." a flush. a long pause. "...it\'s a very loud desk."', 'it\'s Brad. he\'s recording a LinkedUp voice note about "showing up for yourself".'])) },
           { label: 'knock', fn: () => act(1, { stress: 2 }, 'a voice says "occupied" in the tone of someone presenting a quarterly update.') },
@@ -463,6 +469,90 @@ const SCENES = {
         ] },
         { label: 'exit', x: 860, y: 180, w: 80, h: 212, walkX: 900, exit: 'desk' },
       ];
+    },
+  },
+
+  // ------------------------------------------------------------------ BEACH
+  beach: {
+    name: 'The Beach',
+    draw() {
+      const sky = skyCol();
+      rect(-10, 66, 980, 200, sky === '#bcd3dc' ? '#9fd0e6' : sky, null);
+      ell(800, 120, 34, 34, '#f6d55c', INK, 2.5);
+      ell(220, 120, 60, 16, '#f4f4f0', null); ell(270, 110, 40, 14, '#f4f4f0', null);
+      // sea, animated
+      const t = performance.now() / 1000;
+      poly([[-10, 230], [970, 230], [970, 330], [-10, 330]], '#3f8fb0', null);
+      for (let i = 0; i < 14; i++) { const y = 240 + (i % 5) * 18, x = ((i * 157 + t * 40 * (1 + i % 3)) % 1100) - 80; line(x, y, x + 50, y, 'rgba(255,255,255,0.55)', 2.5); }
+      const sw = Math.sin(t * 0.6) * 12;
+      poly([[-10, 326 + sw * 0.3], [300, 322 + sw], [600, 328 + sw * 0.5], [970, 320 + sw], [970, 345], [-10, 345]], '#e8f3f2', INK, 2);
+      // sand
+      poly([[-10, 340], [970, 336], [970, 490], [-10, 490]], '#e6cf96', null);
+      for (let i = 0; i < 50; i++) { const x = (i * 71) % 960, y = 360 + (i * 43) % 110; line(x, y, x + 3, y, 'rgba(120,90,40,0.25)', 2); }
+      // bus stop
+      line(50, 250, 50, 430, INK, 4); rect(20, 230, 64, 34, '#2f6b4a', INK, 2.5); txt('BUS', 52, 253, 14, '#f4f1ea', 'center', FONT_UI, 'bold');
+      // toilet block
+      rect(110, 250, 130, 175, '#b9b3a6', INK, 3); rect(104, 240, 142, 16, '#8a8478', INK, 2.5);
+      rect(126, 300, 40, 125, '#5c7a8a', INK, 2.5); rect(184, 300, 40, 125, '#8a5c5c', INK, 2.5);
+      txt('TOILETS', 175, 285, 13, INK, 'center', FONT_UI, 'bold');
+      drawFartFx(175, 330);
+      // ice cream kiosk
+      rect(270, 290, 140, 135, '#f4f1ea', INK, 3);
+      for (let i = 0; i < 7; i++) poly([[262 + i * 22, 270], [284 + i * 22, 270], [284 + i * 22, 292], [262 + i * 22, 292]], i % 2 ? '#d9674e' : '#f4f1ea', INK, 2);
+      rect(285, 310, 110, 40, '#3a3d44', INK, 2); txt('ICE CREAM · CHIPS', 340, 335, 11, '#f6d55c', 'center', FONT_UI, 'bold');
+      // umbrella + towel (your spot)
+      line(530, 250, 545, 430, INK, 4);
+      poly([[460, 268], [530, 222], [610, 262]], '#c8553d', INK, 3);
+      poly([[480, 420], [640, 414], [650, 448], [470, 452]], '#5e9ac9', INK, 2.5);
+      for (let i = 0; i < 4; i++) line(495 + i * 40, 418, 490 + i * 40, 450, '#f4f1ea', 4);
+      // sunbather (lying down, very still, very relaxed. you hate them a little.)
+      ctx.save(); ctx.translate(700, 432); ctx.rotate(-Math.PI / 2 + 0.02);
+      person(0, 0, Object.assign({}, CAST.Marketing1, { shirt: '#e39b3c', pants: '#e39b3c', seed: 6, face: 'tired' }));
+      ctx.restore();
+      // seagull
+      const gx = 640 + Math.sin(t * 0.4) * 25;
+      ell(gx, 405, 16, 9, '#f4f4f0', INK, 2); ell(gx + 14, 396, 7, 6, '#f4f4f0', INK, 2); poly([[gx + 20, 395], [gx + 28, 397], [gx + 20, 399]], '#e3b23c', INK, 1.5);
+      line(gx - 2, 413, gx - 4, 425, '#e3b23c', 2); line(gx + 4, 413, gx + 6, 425, '#e3b23c', 2);
+      // boardwalk arcade cabinet
+      rect(800, 395, 160, 40, '#9c7a52', INK, 3);
+      rect(830, 250, 80, 150, '#3e6e9a', INK, 3); rect(842, 266, 56, 44, '#1d2233', INK, 2);
+      ell(856, 290, 8, 5, '#8a7a5c', null); ell(880, 282, 8, 5, '#e3b23c', null);
+      txt('DUCKS', 870, 330, 13, '#f6d55c', 'center', FONT_UI, 'bold'); txt('IN A ROW', 870, 346, 11, '#f6d55c', 'center', FONT_UI, 'bold');
+      txt('$2', 870, 380, 12, '#f4f1ea', 'center', FONT_UI, 'bold');
+    },
+    npcs() { },
+    hotspots() {
+      const hs = [
+        { label: 'bus stop', x: 20, y: 230, w: 64, h: 200, walkX: 60, go: () => catchBus('beach') },
+        { label: 'toilet block', x: 110, y: 250, w: 130, h: 175, walkX: 175, actions: () => toiletActions('beach') },
+        { label: 'kiosk', x: 270, y: 270, w: 140, h: 155, walkX: 340, actions: () => [
+          buy('ice cream (3m)', 4.5, { hunger: -12, stress: -5, poop: 4 }, 3, 'you eat a hokey pokey ice cream. it melts faster than you can eat it. a metaphor, probably.'),
+          buy('hot chips (8m)', 6, { hunger: -30, poop: 8, stress: -2 }, 8, chance(0.4) ? 'you eat hot chips. a seagull takes one directly from your hand. it maintains eye contact. you respect it.' : 'you eat hot chips on the sand. salt, grease, sunshine. for 8 minutes you are not an employee.'),
+          buy('iced coffee (2m)', 5, { energy: 15, pee: 14 }, 2, 'an iced coffee at the beach. it costs $5. it\'s 80% ice. so are you.'),
+        ] },
+        { label: 'the sea', x: 640, y: 236, w: 300, h: 80, walkX: 760, actions: () => [
+          { label: 'go for a swim (20m)', fn: () => { SND.sfx('splash'); act(20, { stress: -14, energy: -6, hunger: 6 }, 'you swim out until you can\'t hear anything but water. no Hudl. no Greg. just a jellyfish, who also has no job.'); } },
+          { label: 'pee in the sea (3m)', fn: () => { G.s.pee = 0; act(3, { stress: -2 }, 'you wade in up to your waist and stand very still. everyone does it. that\'s why the sea is warm.'); } },
+          { label: 'paddle and think about work (10m)', fn: () => act(10, { stress: 4 }, 'you paddle in the shallows and think about the Q3 deck. even the sea can\'t help you now.') },
+        ] },
+        { label: 'your towel', x: 470, y: 400, w: 180, h: 55, walkX: 560, actions: () => [
+          { label: 'sunbathe (30m)', fn: () => chance(0.35) ? act(30, { stress: -6, energy: 4 }, 'you fall asleep in the sun. you wake up the colour of a stop sign. it\'s fine. it\'s character.') : act(30, { stress: -12, energy: 6 }, 'you lie in the sun. the warmth goes all the way in. you forget your login. it\'s beautiful.') },
+          { label: 'read a book (20m)', fn: () => act(20, { stress: -9 }, 'you read a real book. made of paper. nobody reacted to it. nobody had to.') },
+          { label: 'check work email (5m)', fn: () => act(5, { stress: 9, vis: 1 }, 'you check work email at the beach. Greg sent "no need to reply, just FYI" at 11pm. you reply.') },
+          { label: 'doomscroll on the towel', fn: () => openMini('scroll') },
+        ] },
+        { label: 'arcade', x: 830, y: 250, w: 80, h: 150, walkX: 820, actions: () => [
+          { label: 'play Ducks In A Row ($2.00)', disabled: G.money < 2, fn: () => { fx({ money: -2 }); openMini('ducks', { where: 'beach' }); } },
+        ] },
+        { label: 'seagull', x: 615, y: 380, w: 60, h: 50, walkX: 600, actions: () => [
+          { label: 'make eye contact', fn: () => act(1, { stress: 1 }, 'the seagull looks at you. it knows you have chips. it knows you have nothing else.') },
+        ] },
+      ];
+      return hs;
+    },
+    enter() {
+      if (isWorkHours()) say('you\'re at the beach. on a workday. the sea doesn\'t care. Greg might.');
+      else say('the beach. the sun is out. the sea is doing its thing. for a moment you forget your employee ID number.');
     },
   },
 
@@ -512,6 +602,20 @@ const SCENES = {
     },
   },
 };
+
+function drawFartFx(x, y) {
+  const age = (performance.now() - (G.fartAt || 0)) / 1000;
+  if (age > 1.6) return;
+  ctx.save(); ctx.globalAlpha = 1 - age / 1.6;
+  otxt(G.fartWord || '*brrrt*', x + age * 20, y - age * 40, 20, '#fff2a8');
+  for (let i = 0; i < 3; i++) ell(x - 30 + i * 30 + age * 10, y + 20 - age * 30 - i * 6, 8 + age * 8, 5 + age * 5, 'rgba(160,170,90,0.35)', null);
+  ctx.restore();
+}
+function onFart() {
+  if (!G || (G.scene !== 'toilets' && G.scene !== 'beach')) return;
+  G.fartAt = performance.now();
+  G.fartWord = pick(['*brrrt*', '*pfffrt*', '*thhhp*', '*BRAP*', '*prrp*']);
+}
 
 function wrapJiggler(a) {
   if (!a.label.startsWith('mouse')) return a;

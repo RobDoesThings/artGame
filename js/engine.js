@@ -125,20 +125,35 @@ function button(x, y, w, h, label, fn, o = {}) {
   const lh = size * 1.15;
   const ty = y + h / 2 - (lines.length - 1) * lh / 2 + size * 0.36;
   lines.forEach((l, i) => txt(l, x + w / 2, ty + i * lh, size, o.disabled ? '#8a857a' : INK, 'center', FONT_UI, o.bold ? 'bold' : ''));
-  btns.push({ x, y, w, h, fn, disabled: o.disabled });
+  btns.push({ x, y, w, h, fn, disabled: o.disabled, silent: o.silent });
 }
 function toLogical(e) {
   const r = cv.getBoundingClientRect();
   return { x: (e.clientX - r.left) / SCALE, y: (e.clientY - r.top) / SCALE };
 }
-cv.addEventListener('pointermove', e => { const p = toLogical(e); pointer.x = p.x; pointer.y = p.y; });
+// drag (for scrolling feeds): onDrag(dy) gets called while a pointer is held down
+const drag = { down: false, y: 0, moved: 0 };
+cv.addEventListener('pointermove', e => {
+  const p = toLogical(e); pointer.x = p.x; pointer.y = p.y;
+  if (drag.down) {
+    const dy = p.y - drag.y; drag.y = p.y; drag.moved += Math.abs(dy);
+    if (typeof onDrag === 'function') onDrag(dy);
+  }
+});
+window.addEventListener('pointerup', () => { drag.down = false; });
+cv.addEventListener('wheel', e => { e.preventDefault(); if (typeof onDrag === 'function') onDrag(-e.deltaY * 0.6); }, { passive: false });
 cv.addEventListener('pointerdown', e => {
   e.preventDefault();
+  if (typeof SND !== 'undefined') SND.start();
   const p = toLogical(e);
   pointer.x = p.x; pointer.y = p.y;
+  drag.down = true; drag.y = p.y; drag.moved = 0;
   for (let i = btns.length - 1; i >= 0; i--) {
     const b = btns[i];
-    if (inBox(b, p.x, p.y)) { if (!b.disabled && b.fn) b.fn(); return; }
+    if (inBox(b, p.x, p.y)) {
+      if (!b.disabled && b.fn) { if (typeof SND !== 'undefined' && !b.silent) SND.sfx('click'); b.fn(); }
+      return;
+    }
   }
   if (typeof onWorldClick === 'function') onWorldClick(p.x, p.y);
 });
